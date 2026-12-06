@@ -32,8 +32,8 @@ interface DesktopOpenGlVideoController {
 }
 
 /**
- * Windows GPU extension. The render target is a plain shared D3D11 texture owned by ANGLE;
- * libmpv renders directly into its EGL pbuffer and Nucleus TextureView imports the shared handle.
+ * Windows GPU extension. The render target is a keyed-mutex shared D3D11 texture owned by ANGLE;
+ * libmpv renders into its EGL pbuffer and Nucleus TextureView stages it GPU-to-GPU for tear-free composition.
  */
 interface DesktopWindowsD3D11VideoController : DesktopOpenGlVideoController {
     fun createD3D11RenderTarget(renderContext: Long, width: Int, height: Int): Long
@@ -653,7 +653,7 @@ internal class DesktopFfmMpvVideoController(
 
     private fun publishPipelineIfChanged() {
         val renderer = when {
-            d3D11DirectTargetCount > 0 -> "d3d11-shared-zero-copy"
+            d3D11DirectTargetCount > 0 -> "d3d11-keyed-textureview"
             ioSurfaceRenderContext != 0L -> "iosurface-metal"
             openGlRenderContext != 0L -> "opengl-gpu"
             softwareRenderContext != 0L -> "software"

@@ -7,23 +7,10 @@ fun installDesktopFfmMpvVideoControllerFactory(
     openGlRenderContextParameters: DesktopOpenGlRenderContextParameters? = null,
 ) {
     installDesktopPlatformVideoControllerFactory {
-        val controller = DesktopFfmMpvVideoController(
+        DesktopFfmMpvVideoController(
             nativeApi,
             videoDecodeMode(),
             openGlRenderContextParameters,
         )
-        val windowsHostHandle = nativeApi.claimWindowsNativeVideoHostHandle()
-        if (windowsHostHandle == 0L) {
-            controller
-        } else {
-            WindowsNativeMpvVideoController(controller, windowsHostHandle)
-        }
     }
 }
-
-private class WindowsNativeMpvVideoController(
-    private val delegate: DesktopPlatformVideoController,
-    override val windowsNativeVideoHostHandle: Long,
-) :
-    DesktopPlatformVideoController by delegate,
-    DesktopWindowsNativeVideoController
