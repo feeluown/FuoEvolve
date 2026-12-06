@@ -36,7 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TonalToggleButton
+import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -303,7 +303,7 @@ internal fun ProviderDetailSettingsExpressive(
                     )
                 }
             }
-            TonalToggleButton(
+            FilledTonalToggleButton(
                 checked = enabled,
                 onCheckedChange = { catalogController.setProviderEnabled(provider.providerId, it) },
                 enabled = canToggleEnabled,
@@ -601,7 +601,7 @@ private fun ExpressiveProviderDisplaySettings(
             ) {
                 sections.forEach { (section, label) ->
                     val selected = expressiveProviderShownIn(state, provider.providerId, section)
-                    TonalToggleButton(
+                    FilledTonalToggleButton(
                         checked = selected,
                         onCheckedChange = {
                             controller.setDisplayProviderEnabled(section, provider.providerId, it)
