@@ -18,9 +18,9 @@ No desktop artifact bundles a JVM.
 
 ## Nucleus packaging
 
-The plugin and all Nucleus runtime modules share the pinned `nucleus` version in `gradle/libs.versions.toml`. This is a 3.0 development release, not a stable release. Kotlin 2.4.20, Compose Multiplatform 1.12.1 and kotlinx.coroutines 1.11.0 match its upstream build. The application uses the sole Tao backend; `nucleusApplication` no longer accepts a backend selector. macOS audio permission descriptions are supplied through `macOS.infoPlist` and included by the GraalVM packaging plugin.
+The plugin and all Nucleus runtime modules share the pinned `nucleus` version in `gradle/libs.versions.toml`. The desktop stack is pinned to stable Nucleus 3.0.3 with Kotlin 2.4.21 and Compose Multiplatform 1.13.0. Android builds use compile SDK 37.1 through AGP 9.3.3, matching the Compose 1.13 toolchain requirements. The application uses the sole Tao backend; `nucleusApplication` no longer accepts a backend selector. macOS audio permission descriptions are supplied through `macOS.infoPlist` and included by the GraalVM packaging plugin.
 
-Nucleus `3.0.0-dev-202610272317` exposes one GraalVM packaging task per format. Windows and macOS build one package branch each. Linux intentionally uses two independent branches because AppImage and distro packages have different native-dependency policies:
+Nucleus `3.0.3` exposes one GraalVM packaging task per format. Windows and macOS build one package branch each. Linux intentionally uses two independent branches because AppImage and distro packages have different native-dependency policies:
 
 ```bash
 # Windows

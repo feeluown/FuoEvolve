@@ -1,7 +1,8 @@
 [versions]
 nucleus = "3.0.3"
-agp = "9.1.1"
+agp = "9.3.3"
 androidCompileSdk = "37"
+androidCompileSdkMinor = "1"
 androidMinSdk = "24"
 compose = "1.13.0"
 kotlin = "2.4.21"
