@@ -58,7 +58,11 @@ val hasFuoSigningConfig = listOf(
 ).all { !it.isNullOrBlank() }
 android {
     namespace = "org.feeluown.mobile"
-    compileSdk = libs.versions.androidCompileSdk.get().toInt()
+    compileSdk {
+        version = release(libs.versions.androidCompileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.androidCompileSdkMinor.get().toInt()
+        }
+    }
 
     defaultConfig {
         applicationId = "org.feeluown.mobile"

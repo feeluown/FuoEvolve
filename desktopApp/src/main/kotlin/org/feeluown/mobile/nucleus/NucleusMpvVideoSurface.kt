@@ -51,11 +51,15 @@ import org.jetbrains.skia.SurfaceOrigin
 /**
  * Native/Nucleus video presentation surface.
  *
- * Windows renders libmpv directly into an ANGLE-owned D3D11 shared texture and lets TextureView
- * sample the same resource without CPU readback/upload. The previous software-frame upload path is
- * retained as a setup/runtime fallback. Linux keeps the direct Tao OpenGL path. macOS keeps the
+ * Windows renders libmpv into an ANGLE-owned keyed-mutex D3D11 shared texture. TextureView
+ * stages it GPU-to-GPU for tear-free composition, so scrolling, clipping and transforms stay in the
+ * Compose scene without CPU readback/upload. The software-frame upload path remains a fallback. Linux keeps the direct Tao OpenGL path. macOS keeps the
  * IOSurface/TextureView path.
  */
+internal fun createNucleusMpvVideoSurface(
+    nativeApi: DesktopMpvNativeApi,
+): DesktopPlatformVideoSurface = NucleusMpvVideoSurface(nativeApi)
+
 internal class NucleusMpvVideoSurface(
     private val nativeApi: DesktopMpvNativeApi,
 ) : DesktopPlatformVideoSurface {
@@ -81,7 +85,7 @@ internal class NucleusMpvVideoSurface(
                     }.onFailure { throwable ->
                         AppLogger.w(
                             "DesktopVideo",
-                            "Windows direct D3D11 video setup failed; using CPU fallback: ${throwable.message}",
+                            "Windows keyed D3D11 TextureView setup failed; using CPU fallback: ${throwable.message}",
                         )
                     }
                 }
@@ -96,7 +100,7 @@ internal class NucleusMpvVideoSurface(
                         onFailure = { throwable ->
                             AppLogger.e(
                                 "DesktopVideo",
-                                "Windows direct D3D11 video rendering failed; using CPU fallback",
+                                "Windows keyed D3D11 TextureView rendering failed; using CPU fallback",
                                 throwable,
                             )
                             renderer.close()
@@ -586,7 +590,7 @@ private class NucleusWindowsD3D11MpvVideoRenderer(
                     ).also {
                         AppLogger.i(
                             "DesktopVideo",
-                            "zero-copy D3D11 video target ${width}x$height attached to TextureView",
+                            "keyed D3D11 video target ${width}x$height attached to TextureView",
                         )
                     }
                 } catch (throwable: Throwable) {

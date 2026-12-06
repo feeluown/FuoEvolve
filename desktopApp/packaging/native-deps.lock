@@ -9,7 +9,7 @@
 # and an older revision cannot be installed once a runner image moves past it. Pinning it made CI
 # fail on unrelated rebuilds, so prepare-libmpv.sh tolerates revision drift and only fails when the
 # upstream mpv version changes, which still requires a deliberate bump here.
-macos.arm64.mpv.version=0.41.0
+macos.arm64.mpv.version=0.42.0
 macos.x64.mpv.version=0.41.0
 
 # shinchiro/mpv-winbuild-cmake development archive contains the libmpv DLL + development runtime.

@@ -42,9 +42,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.WavyProgressIndicatorDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -412,29 +414,36 @@ fun ProgressBlock(
         }
     }
 
-    Slider(
-        value = displayedSeekPosition.coerceIn(0f, duration.toFloat()),
-        onValueChange = {
-            isSeeking = true
-            seekPosition = it
-        },
-        onValueChangeFinished = {
-            if (isSeeking && canSeek) {
-                onSeek(seekPosition.toLong().coerceIn(0, duration))
-                isSeeking = false
-            }
-        },
-        enabled = canSeek,
-        valueRange = 0f..duration.toFloat(),
-        track = { sliderState ->
-            PlaybackProgressIndicator(
-                progress = { sliderState.value / duration.toFloat() },
-                isPlaying = canSeek && state.status == PlayerStatus.Playing,
-                waveformAnimationDisabled = waveformAnimationDisabled,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-    )
+    key(state.currentTrack?.id, duration) {
+        val sliderState = rememberSliderState(
+            value = displayedSeekPosition.coerceIn(0f, duration.toFloat()),
+            trackRange = 0f..duration.toFloat(),
+        )
+        sliderState.value = displayedSeekPosition.coerceIn(0f, duration.toFloat())
+        Slider(
+            state = sliderState,
+            onValueChange = {
+                sliderState.value = it
+                isSeeking = true
+                seekPosition = it
+            },
+            onValueChangeFinished = {
+                if (isSeeking && canSeek) {
+                    onSeek(seekPosition.toLong().coerceIn(0, duration))
+                    isSeeking = false
+                }
+            },
+            enabled = canSeek,
+            track = { trackState ->
+                PlaybackProgressIndicator(
+                    progress = { trackState.value / duration.toFloat() },
+                    isPlaying = canSeek && state.status == PlayerStatus.Playing,
+                    waveformAnimationDisabled = waveformAnimationDisabled,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+        )
+    }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
             formatMs(if (isSeeking) seekPosition.toLong() else state.positionMs),

@@ -1,4 +1,4 @@
-/* Windows zero-copy libmpv -> D3D11 shared-texture producer. */
+/* Windows libmpv -> keyed-mutex D3D11 shared-texture producer for Nucleus TextureView. */
 #if defined(_WIN32)
 
 #ifndef COBJMACROS
@@ -63,6 +63,7 @@ typedef struct fuo_windows_mpv_shared_target {
     fuo_egl_context context;
     fuo_egl_surface pbuffer;
     ID3D11Texture2D *texture;
+    IDXGIKeyedMutex *keyed_mutex;
     HANDLE shared_handle;
     int width;
     int height;
@@ -85,6 +86,8 @@ static fuo_windows_egl_api fuo_windows_egl;
 static int fuo_windows_egl_loaded = 0;
 static const GUID fuo_zero_iid_idxgi_resource =
     {0x035f3ab4, 0x482e, 0x4e50, {0xb4, 0x1f, 0x8a, 0x7f, 0x8b, 0xd8, 0x96, 0x0b}};
+static const GUID fuo_zero_iid_idxgi_keyed_mutex =
+    {0x9d8e1289, 0xd7b3, 0x465f, {0x81, 0x26, 0x25, 0x0e, 0x34, 0x9a, 0xf8, 0x5d}};
 
 static void *fuo_resolve_windows_egl_proc(fuo_gl_render_context *renderer, const char *name) {
     if (renderer != NULL && renderer->tao_get_proc_address != NULL) {
@@ -143,6 +146,7 @@ static void fuo_destroy_windows_mpv_shared_target(fuo_windows_mpv_shared_target 
     ) {
         fuo_windows_egl.destroy_surface(target->display, target->pbuffer);
     }
+    if (target->keyed_mutex != NULL) IDXGIKeyedMutex_Release(target->keyed_mutex);
     if (target->texture != NULL) ID3D11Texture2D_Release(target->texture);
     free(target);
 }
@@ -209,9 +213,14 @@ FUO_NATIVE_EXPORT int64_t fuo_mpv_create_d3d11_render_target(
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
     if (FAILED(ID3D11Device_CreateTexture2D(device, &desc, NULL, &target->texture)) ||
         target->texture == NULL) goto failure;
+    if (FAILED(ID3D11Texture2D_QueryInterface(
+            target->texture,
+            &fuo_zero_iid_idxgi_keyed_mutex,
+            (void **)&target->keyed_mutex
+        )) || target->keyed_mutex == NULL) goto failure;
 
     IDXGIResource *resource = NULL;
     if (FAILED(ID3D11Texture2D_QueryInterface(
@@ -264,9 +273,18 @@ FUO_NATIVE_EXPORT int fuo_mpv_render_d3d11(int64_t render_context_value, int64_t
         current_display != target->display || current_context != target->context ||
         host_draw == NULL || host_read == NULL
     ) return 0;
+    HRESULT acquire = IDXGIKeyedMutex_AcquireSync(target->keyed_mutex, 0u, 100u);
+    if (acquire != S_OK) {
+        // Match Nucleus' own keyed producer: a contended consumer drops this frame instead of
+        // turning a transient compositor stall into a permanent software fallback.
+        return 1;
+    }
     if (!fuo_windows_egl.make_current(
             target->display, target->pbuffer, target->pbuffer, target->context
-        )) return 0;
+        )) {
+        IDXGIKeyedMutex_ReleaseSync(target->keyed_mutex, 0u);
+        return 0;
+    }
 
     mpv_opengl_fbo fbo = {
         .fbo = 0,
@@ -286,9 +304,11 @@ FUO_NATIVE_EXPORT int fuo_mpv_render_d3d11(int64_t render_context_value, int64_t
     mpv_render_context_render(renderer->mpv, params);
     if (ensure_gl_api()) global_gl_api.flush();
 
-    return fuo_windows_egl.make_current(
+    int restored = fuo_windows_egl.make_current(
         current_display, host_draw, host_read, current_context
     ) ? 1 : 0;
+    IDXGIKeyedMutex_ReleaseSync(target->keyed_mutex, 0u);
+    return restored;
 }
 
 FUO_NATIVE_EXPORT void fuo_mpv_destroy_d3d11_render_target(int64_t target_value) {

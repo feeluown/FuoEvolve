@@ -1,17 +1,19 @@
 [versions]
-agp = "9.1.1"
+nucleus = "3.0.3"
+agp = "9.3.3"
 androidCompileSdk = "37"
+androidCompileSdkMinor = "1"
 androidMinSdk = "24"
-compose = "1.12.0"
-kotlin = "2.4.10"
+compose = "1.13.0"
+kotlin = "2.4.21"
 media3 = "1.6.1"
 activityCompose = "1.10.1"
 coreKtx = "1.15.0"
-coroutines = "1.10.2"
+coroutines = "1.11.0"
 serializationJson = "1.8.1"
-lifecycle = "2.10.0"
-navigation3 = "1.1.1"
-material3Adaptive = "1.3.0-beta02"
+lifecycle = "2.11.0"
+navigation3 = "1.2.0"
+material3Adaptive = "1.4.0-alpha01"
 datastore = "1.2.1"
 work = "2.11.2"
 materialKolor = "5.0.0-alpha07"
@@ -26,6 +28,13 @@ dbusJava = "5.2.0"
 quickJsKt = "1.0.15"
 
 [libraries]
+nucleus-application = { module = "dev.nucleusframework:nucleus.nucleus-application", version.ref = "nucleus" }
+nucleus-tray = { module = "dev.nucleusframework:nucleus.tray", version.ref = "nucleus" }
+nucleus-graalvm-runtime = { module = "dev.nucleusframework:nucleus.graalvm-runtime", version.ref = "nucleus" }
+nucleus-media-control = { module = "dev.nucleusframework:nucleus.media-control", version.ref = "nucleus" }
+nucleus-notification-common = { module = "dev.nucleusframework:nucleus.notification-common", version.ref = "nucleus" }
+nucleus-taskbar-progress-tao = { module = "dev.nucleusframework:nucleus.taskbar-progress-tao", version.ref = "nucleus" }
+nucleus-launcher-windows = { module = "dev.nucleusframework:nucleus.launcher-windows", version.ref = "nucleus" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
@@ -42,7 +51,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
 compose-animation = { module = "org.jetbrains.compose.animation:animation", version.ref = "compose" }
-compose-material3-expressive = { module = "org.jetbrains.compose.material3:material3", version = "1.12.0-alpha03" }
+compose-material3-expressive = { module = "org.jetbrains.compose.material3:material3", version = "1.13.0" }
 compose-material3-adaptive-navigation3 = { module = "org.jetbrains.compose.material3.adaptive:adaptive-navigation3", version.ref = "material3Adaptive" }
 material-kolor = { module = "com.materialkolor:material-kolor", version.ref = "materialKolor" }
 compose-material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version = "1.7.3" }
@@ -73,6 +82,7 @@ dbus-java-transport-native-unixsocket = { module = "com.github.hypfvieh:dbus-jav
 quickjs-kt = { module = "io.github.dokar3:quickjs-kt", version.ref = "quickJsKt" }
 
 [plugins]
+nucleus = { id = "dev.nucleusframework", version.ref = "nucleus" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-kotlin-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
