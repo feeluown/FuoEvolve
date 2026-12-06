@@ -392,13 +392,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
 
     implementation(libs.nucleus.application)
-    implementation(libs.nucleus.decorated.window.tao)
     implementation(libs.nucleus.graalvm.runtime)
     implementation(libs.nucleus.media.control)
     implementation(libs.nucleus.notification.common)
     implementation(libs.nucleus.taskbar.progress.tao)
     implementation(libs.nucleus.launcher.windows)
-    implementation("dev.nucleusframework:composenativetray:2.1.6")
+    implementation(libs.nucleus.tray)
 
     testImplementation(kotlin("test"))
 }
@@ -553,7 +552,6 @@ nucleus.application {
 
 private val nativeResourceRoots = listOf(
     "com/sun/jna/",
-    "composetray/native/",
     "jni/",
     "nucleus/native/",
     "org/sqlite/native/",
@@ -577,35 +575,30 @@ private fun targetNativeResourcePrefixes(): List<String>? {
     return when {
         osName.contains("linux") && isX64 -> listOf(
             "com/sun/jna/linux-x86-64/",
-            "composetray/native/linux-x64/",
             "jni/linux_x64/",
             "nucleus/native/linux-x64/",
             "org/sqlite/native/Linux/x86_64/",
         )
         osName.contains("linux") && isArm64 -> listOf(
             "com/sun/jna/linux-aarch64/",
-            "composetray/native/linux-aarch64/",
             "jni/linux_aarch64/",
             "nucleus/native/linux-aarch64/",
             "org/sqlite/native/Linux/aarch64/",
         )
         osName.contains("mac") && isX64 -> listOf(
             "com/sun/jna/darwin-x86-64/",
-            "composetray/native/darwin-x64/",
             "jni/macos_x64/",
             "nucleus/native/darwin-x64/",
             "org/sqlite/native/Mac/x86_64/",
         )
         osName.contains("mac") && isArm64 -> listOf(
             "com/sun/jna/darwin-aarch64/",
-            "composetray/native/darwin-aarch64/",
             "jni/macos_aarch64/",
             "nucleus/native/darwin-aarch64/",
             "org/sqlite/native/Mac/aarch64/",
         )
         osName.contains("windows") && isX64 -> listOf(
             "com/sun/jna/win32-x86-64/",
-            "composetray/native/win32-x64/",
             "jni/windows_x64/",
             "nucleus/native/win32-x64/",
             "org/sqlite/native/Windows/x86_64/",
@@ -651,7 +644,6 @@ private fun filterTargetNativeResourcesInUberJar(uberJar: File, targetPrefixes: 
     val temporaryJar = File.createTempFile("${uberJar.name}.filtered-", ".jar", uberJar.parentFile)
     var changed = false
     var removedCount = 0
-    val composableTrayPrefix = targetPrefixes.first { it.startsWith("composetray/native/") }
 
     try {
         JarFile(uberJar).use { sourceJar ->
@@ -675,15 +667,6 @@ private fun filterTargetNativeResourcesInUberJar(uberJar: File, targetPrefixes: 
                             targetJar.write(filteredText.toByteArray())
                             removedCount += removed
                             changed = changed || removed > 0
-                        }
-                        sourceEntry.name.endsWith("native-image.properties") -> {
-                            val originalText = sourceJar.getInputStream(sourceEntry).bufferedReader().use { it.readText() }
-                            val filteredText = originalText.replace(
-                                "-H:IncludeResources=composetray/native/.*",
-                                "-H:IncludeResources=${composableTrayPrefix}.*",
-                            )
-                            targetJar.write(filteredText.toByteArray())
-                            changed = changed || filteredText != originalText
                         }
                         else -> sourceJar.getInputStream(sourceEntry).use { it.copyTo(targetJar) }
                     }
