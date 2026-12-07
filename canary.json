@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "channel": "canary",
+  "versionCode": 559,
+  "versionName": "1.6.2.1-19-gfdd6807",
+  "publishedAt": "2026-12-07T07:34:10Z",
+  "apk": {
+    "url": "https://raw.githubusercontent.com/feeluown/FuoEvolve/canary-dist/fuo-evolve-canary.apk",
+    "sha256": "847ac57990f6f958c397ef3896aba40ec0882c44782ecb5b7afbce0214978d76",
+    "size": 9897976
+  },
+  "commitSha": "fdd6807b3e521683d6dc367833b7360e986158c9",
+  "workflowRunId": 47771601418,
+  "releaseNotesUrl": "https://github.com/feeluown/FuoEvolve/commit/fdd6807b3e521683d6dc367833b7360e986158c9"
+}
