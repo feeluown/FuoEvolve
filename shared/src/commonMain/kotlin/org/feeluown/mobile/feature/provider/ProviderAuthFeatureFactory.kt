@@ -5,6 +5,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import org.feeluown.mobile.feature.providerauth.CoreProviderQrCode
+import org.feeluown.mobile.feature.providerauth.CoreProviderQrLoginChannel
+import org.feeluown.mobile.feature.providerauth.CoreProviderQrLoginState
+import org.feeluown.mobile.feature.providerauth.CoreProviderQrPollResult
+import org.feeluown.mobile.feature.providerauth.CoreProviderSmsLoginState
+import org.feeluown.mobile.feature.providerauth.CoreProviderSmsSendResult
 import org.feeluown.mobile.feature.providerauth.ProviderAuthFeatureOwner as CoreProviderAuthFeatureOwner
 import org.feeluown.mobile.feature.providerauth.ProviderAuthFeatureState as CoreProviderAuthFeatureState
 import org.feeluown.mobile.feature.providerauth.ProviderAuthHeaderInput as CoreProviderAuthHeaderInput
@@ -14,10 +20,61 @@ import org.feeluown.mobile.feature.providerauth.ProviderDeviceAuthorization as C
 import org.feeluown.mobile.feature.providerauth.ProviderDeviceAuthorizationPollResult as CoreProviderDeviceAuthorizationPollResult
 import org.feeluown.mobile.feature.providerauth.ProviderDeviceAuthorizationPort
 import org.feeluown.mobile.feature.providerauth.ProviderDeviceCodeAssistantPort
+import org.feeluown.mobile.feature.providerauth.ProviderNativeLoginPort
 import org.feeluown.mobile.feature.providerauth.ProviderOAuthImportPort
 import org.feeluown.mobile.feature.providerauth.ProviderOAuthImportResult
 import org.feeluown.mobile.feature.providerauth.ProviderOAuthToken as CoreProviderOAuthToken
 import org.feeluown.mobile.feature.providerauth.createProviderAuthFeatureOwner
+
+data class ProviderQrLoginUiState(
+    val providerId: String,
+    val channel: ProviderQrLoginChannel,
+    val imageBytes: ByteArray? = null,
+    val mimeType: String = "",
+    val statusMessage: String = "",
+    val isLoading: Boolean = false,
+    val isExpired: Boolean = false,
+    val errorMessage: String? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ProviderQrLoginUiState) return false
+        return providerId == other.providerId &&
+            channel == other.channel &&
+            ((imageBytes == null && other.imageBytes == null) ||
+                (imageBytes != null && other.imageBytes != null && imageBytes.contentEquals(other.imageBytes))) &&
+            mimeType == other.mimeType &&
+            statusMessage == other.statusMessage &&
+            isLoading == other.isLoading &&
+            isExpired == other.isExpired &&
+            errorMessage == other.errorMessage
+    }
+
+    override fun hashCode(): Int {
+        var result = providerId.hashCode()
+        result = 31 * result + channel.hashCode()
+        result = 31 * result + (imageBytes?.contentHashCode() ?: 0)
+        result = 31 * result + mimeType.hashCode()
+        result = 31 * result + statusMessage.hashCode()
+        result = 31 * result + isLoading.hashCode()
+        result = 31 * result + isExpired.hashCode()
+        result = 31 * result + (errorMessage?.hashCode() ?: 0)
+        return result
+    }
+}
+
+data class ProviderSmsLoginUiState(
+    val providerId: String,
+    val phoneNumber: String = "",
+    val code: String = "",
+    val isSendingCode: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val codeSent: Boolean = false,
+    val pendingCaptchaUrl: String? = null,
+    val pendingCaptchaUdid: String? = null,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+)
 
 data class ProviderAuthUiState(
     val sessions: ProviderSessionState = ProviderSessionState(),
@@ -25,6 +82,8 @@ data class ProviderAuthUiState(
     val headerInputs: Map<String, ProviderHeaderInput> = emptyMap(),
     val oauthInputs: Map<String, ProviderOAuthInput> = emptyMap(),
     val ytmusicOAuthFlow: YtMusicOAuthFlowUiState? = null,
+    val qrLoginStates: Map<String, ProviderQrLoginUiState> = emptyMap(),
+    val smsLoginStates: Map<String, ProviderSmsLoginUiState> = emptyMap(),
     val feedback: String? = null,
 )
 
@@ -53,6 +112,14 @@ interface ProviderAuthFeatureController {
     fun logout(providerId: String)
     fun refreshAll(providers: List<ProviderInfo>, refreshUserInfo: Boolean = false)
     fun dismissFeedback(feedback: String)
+    fun startQrLogin(providerId: String, channel: ProviderQrLoginChannel) {}
+    fun cancelQrLogin(providerId: String) {}
+    fun onSmsPhoneChange(providerId: String, value: String) {}
+    fun onSmsCodeChange(providerId: String, value: String) {}
+    fun sendSmsLoginCode(providerId: String) {}
+    fun onSmsCaptchaCompleted(providerId: String) {}
+    fun dismissSmsCaptcha(providerId: String) {}
+    fun submitSmsLoginCode(providerId: String) {}
 }
 
 fun createProviderAuthFeatureController(
@@ -83,6 +150,7 @@ fun createProviderAuthFeatureController(
         authUserName = ProviderAuthState::userName,
         deviceOAuthProviderId = "ytmusic",
         onSessionChanged = onSessionChanged,
+        nativeLoginPort = ProviderNativeLoginBinding(providerAuth),
     )
     return BoundProviderAuthFeatureController(owner, scope)
 }
@@ -124,6 +192,15 @@ private class BoundProviderAuthFeatureController(
     override fun logout(providerId: String) = owner.logout(providerId)
     override fun refreshAll(providers: List<ProviderInfo>, refreshUserInfo: Boolean) = owner.refreshAll(providers, refreshUserInfo)
     override fun dismissFeedback(feedback: String) = owner.dismissFeedback(feedback)
+    override fun startQrLogin(providerId: String, channel: ProviderQrLoginChannel) =
+        owner.startQrLogin(providerId, channel.toCore())
+    override fun cancelQrLogin(providerId: String) = owner.cancelQrLogin(providerId)
+    override fun onSmsPhoneChange(providerId: String, value: String) = owner.onSmsPhoneChange(providerId, value)
+    override fun onSmsCodeChange(providerId: String, value: String) = owner.onSmsCodeChange(providerId, value)
+    override fun sendSmsLoginCode(providerId: String) = owner.sendSmsLoginCode(providerId)
+    override fun onSmsCaptchaCompleted(providerId: String) = owner.onSmsCaptchaCompleted(providerId)
+    override fun dismissSmsCaptcha(providerId: String) = owner.dismissSmsCaptcha(providerId)
+    override fun submitSmsLoginCode(providerId: String) = owner.submitSmsLoginCode(providerId)
 }
 
 private class ProviderAuthSessionBinding(
@@ -247,8 +324,105 @@ private fun CoreProviderAuthFeatureState<ProviderSessionState>.toProviderAuthUiS
                 browserOpened = flow.browserOpened,
             )
         },
+        qrLoginStates = qrLoginStates.mapValues { (_, qr) -> qr.toAppState() },
+        smsLoginStates = smsLoginStates.mapValues { (_, sms) -> sms.toAppState() },
         feedback = feedback,
     )
+
+private class ProviderNativeLoginBinding(
+    private val delegate: ProviderAuthRepository,
+) : ProviderNativeLoginPort<ProviderAuthState> {
+    override suspend fun createQrCode(
+        providerId: String,
+        channel: CoreProviderQrLoginChannel,
+    ): CoreProviderQrCode = delegate.createQrLogin(providerId, channel.toApp()).toCore()
+
+    override suspend fun pollQrCode(
+        providerId: String,
+        qrCode: CoreProviderQrCode,
+    ): CoreProviderQrPollResult = when (
+        val result = delegate.pollQrLogin(providerId, qrCode.toApp())
+    ) {
+        ProviderQrPollResult.Pending -> CoreProviderQrPollResult.Pending
+        ProviderQrPollResult.Scanned -> CoreProviderQrPollResult.Scanned
+        is ProviderQrPollResult.Authorized -> CoreProviderQrPollResult.Authorized(result.authState)
+        ProviderQrPollResult.Expired -> CoreProviderQrPollResult.Expired
+        ProviderQrPollResult.Refused -> CoreProviderQrPollResult.Refused
+        is ProviderQrPollResult.Failed -> CoreProviderQrPollResult.Failed(result.message)
+    }
+
+    override suspend fun sendSmsCode(
+        providerId: String,
+        phoneNumber: String,
+        countryCode: Int,
+    ): CoreProviderSmsSendResult = when (
+        val result = delegate.sendSmsLoginCode(providerId, phoneNumber, countryCode)
+    ) {
+        ProviderSmsSendResult.Sent -> CoreProviderSmsSendResult.Sent
+        is ProviderSmsSendResult.CaptchaRequired -> CoreProviderSmsSendResult.CaptchaRequired(
+            securityUrl = result.securityUrl,
+            udid = result.udid,
+        )
+        is ProviderSmsSendResult.RateLimited -> CoreProviderSmsSendResult.RateLimited(result.message)
+        is ProviderSmsSendResult.Failed -> CoreProviderSmsSendResult.Failed(result.message)
+    }
+
+    override suspend fun loginWithSmsCode(
+        providerId: String,
+        phoneNumber: String,
+        code: String,
+    ): ProviderAuthState = delegate.loginWithSmsCode(providerId, phoneNumber, code)
+}
+
+private fun ProviderQrLoginChannel.toCore(): CoreProviderQrLoginChannel = when (this) {
+    ProviderQrLoginChannel.WeChat -> CoreProviderQrLoginChannel.WeChat
+    ProviderQrLoginChannel.QQ -> CoreProviderQrLoginChannel.QQ
+}
+
+private fun CoreProviderQrLoginChannel.toApp(): ProviderQrLoginChannel = when (this) {
+    CoreProviderQrLoginChannel.WeChat -> ProviderQrLoginChannel.WeChat
+    CoreProviderQrLoginChannel.QQ -> ProviderQrLoginChannel.QQ
+}
+
+private fun ProviderQrCode.toCore(): CoreProviderQrCode = CoreProviderQrCode(
+    providerId = providerId,
+    channel = channel.toCore(),
+    identifier = identifier,
+    imageBytes = imageBytes,
+    mimeType = mimeType,
+)
+
+private fun CoreProviderQrCode.toApp(): ProviderQrCode = ProviderQrCode(
+    providerId = providerId,
+    channel = channel.toApp(),
+    identifier = identifier,
+    imageBytes = imageBytes,
+    mimeType = mimeType,
+)
+
+private fun CoreProviderQrLoginState.toAppState(): ProviderQrLoginUiState = ProviderQrLoginUiState(
+    providerId = providerId,
+    channel = channel.toApp(),
+    imageBytes = imageBytes,
+    mimeType = mimeType,
+    statusMessage = statusMessage,
+    isLoading = isLoading,
+    isExpired = isExpired,
+    errorMessage = errorMessage,
+)
+
+private fun CoreProviderSmsLoginState.toAppState(): ProviderSmsLoginUiState = ProviderSmsLoginUiState(
+    providerId = providerId,
+    phoneNumber = phoneNumber,
+    code = code,
+    isSendingCode = isSendingCode,
+    isSubmitting = isSubmitting,
+    codeSent = codeSent,
+    pendingCaptchaUrl = pendingCaptchaUrl,
+    pendingCaptchaUdid = pendingCaptchaUdid,
+    statusMessage = statusMessage,
+    errorMessage = errorMessage,
+)
 
 private fun CoreProviderAuthHeaderInput.toAppInput(): ProviderHeaderInput = ProviderHeaderInput(
     authorization = authorization,

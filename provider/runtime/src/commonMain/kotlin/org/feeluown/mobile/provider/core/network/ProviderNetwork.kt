@@ -9,6 +9,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -194,6 +195,36 @@ class ProviderResponseCache(
     }
 }
 
+class RawHttpResponse(
+    val statusCode: Int,
+    val bodyBytes: ByteArray,
+    val headers: Map<String, List<String>>,
+) {
+    fun bodyText(): String = bodyBytes.decodeToString()
+
+    fun header(name: String): String? =
+        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
+
+    fun setCookies(): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        headers.entries
+            .filter { it.key.equals(HttpHeaders.SetCookie, ignoreCase = true) }
+            .flatMap { it.value }
+            .forEach { rawCookie ->
+                val pair = rawCookie.substringBefore(';').trim()
+                val idx = pair.indexOf('=')
+                if (idx > 0) {
+                    val key = pair.substring(0, idx).trim()
+                    val value = pair.substring(idx + 1).trim()
+                    if (key.isNotBlank() && value.isNotBlank()) {
+                        result[key] = value
+                    }
+                }
+            }
+        return result
+    }
+}
+
 class ProviderHttpClient(
     private val httpClient: HttpClient = createProviderHttpClient(),
     private val cache: ProviderResponseCache = ProviderResponseCache(),
@@ -202,6 +233,40 @@ class ProviderHttpClient(
     private val nowMillis: () -> Long = { currentTimeMillis() },
     private val random: () -> Double = { Random.nextDouble() },
 ) {
+    private var noRedirectClient: HttpClient? = null
+
+    private fun getNoRedirectClient(): HttpClient =
+        noRedirectClient ?: httpClient.config { followRedirects = false }.also { noRedirectClient = it }
+
+    suspend fun executeRaw(
+        method: HttpMethod,
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        body: Any? = null,
+        followRedirects: Boolean = true,
+    ): RawHttpResponse {
+        val client = if (followRedirects) httpClient else getNoRedirectClient()
+        val response = try {
+            client.request(url) {
+                this.method = method
+                headers.forEach { (name, value) -> header(name, value) }
+                if (body != null) setBody(body)
+            }
+        } catch (exception: HttpRequestTimeoutException) {
+            throw ProviderNetworkException.Timeout(exception)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Throwable) {
+            throw ProviderNetworkException.Transport(exception)
+        }
+        val bytes = response.readRawBytes()
+        val responseHeaders = response.headers.entries().associate { it.key to it.value }
+        return RawHttpResponse(
+            statusCode = response.status.value,
+            bodyBytes = bytes,
+            headers = responseHeaders,
+        )
+    }
     suspend fun getText(
         providerId: String,
         url: String,
@@ -265,7 +330,10 @@ class ProviderHttpClient(
 
     suspend fun clearMemoryCache() = cache.clear()
 
-    fun close() = httpClient.close()
+    fun close() {
+        httpClient.close()
+        noRedirectClient?.close()
+    }
 
     private suspend fun execute(
         providerId: String,

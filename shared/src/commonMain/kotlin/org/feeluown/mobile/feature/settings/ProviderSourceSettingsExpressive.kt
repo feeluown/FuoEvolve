@@ -270,7 +270,7 @@ internal fun ProviderDetailSettingsExpressive(
     val busy = authBusy || catalog.isLoading || settings.isBusy
     val enabled = provider.providerId in catalog.enabledProviderIds
     val canToggleEnabled = !busy && (!enabled || catalog.enabledProviderIds.size > 1)
-    val modes = provider.supportedLoginModes.toList().ifEmpty { listOf(ProviderLoginMode.Cookie) }
+    val modes = preferredLoginModes(provider.supportedLoginModes.toList().ifEmpty { listOf(ProviderLoginMode.Cookie) })
     var mode by remember(provider.providerId, modes) { mutableStateOf(modes.first()) }
     val header = authController.headerInput(provider.providerId)
     val oauth = authController.oauthInput(provider.providerId)
@@ -365,6 +365,24 @@ internal fun ProviderDetailSettingsExpressive(
                 }
             }
             when (mode) {
+                ProviderLoginMode.QrCode -> ProviderQrLoginPanel(
+                    provider = provider,
+                    qrState = authUiState.qrLoginStates[provider.providerId],
+                    authBusy = authBusy,
+                    onStartQrLogin = { channel -> authController.startQrLogin(provider.providerId, channel) },
+                    onCancelQrLogin = { authController.cancelQrLogin(provider.providerId) },
+                )
+                ProviderLoginMode.Sms -> ProviderSmsLoginPanel(
+                    provider = provider,
+                    smsState = authUiState.smsLoginStates[provider.providerId],
+                    authBusy = authBusy,
+                    onPhoneChange = { authController.onSmsPhoneChange(provider.providerId, it) },
+                    onCodeChange = { authController.onSmsCodeChange(provider.providerId, it) },
+                    onSendCode = { authController.sendSmsLoginCode(provider.providerId) },
+                    onSubmitCode = { authController.submitSmsLoginCode(provider.providerId) },
+                    onCaptchaCompleted = { authController.onSmsCaptchaCompleted(provider.providerId) },
+                    onDismissCaptcha = { authController.dismissSmsCaptcha(provider.providerId) },
+                )
                 ProviderLoginMode.WebView -> Box(Modifier.fillMaxWidth().padding(FuoSpacing.lg)) {
                     Button(
                         onClick = { onOpenProviderWebLogin(provider) },
@@ -758,4 +776,6 @@ private fun expressiveProviderLoginModeLabel(mode: ProviderLoginMode): String = 
     ProviderLoginMode.Cookie -> "Cookie"
     ProviderLoginMode.Headers -> "Headers"
     ProviderLoginMode.OAuth -> "OAuth"
+    ProviderLoginMode.QrCode -> "扫码"
+    ProviderLoginMode.Sms -> "验证码"
 }

@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -45,6 +46,8 @@ class ProviderWebLoginActivity : ComponentActivity() {
     private lateinit var providerName: String
     private lateinit var loginUrl: String
     private lateinit var cookieKeyGroups: List<List<String>>
+    private var isCaptchaMode: Boolean = false
+    private var captchaUdid: String = ""
     private lateinit var webView: WebView
     private var statusMessage by mutableStateOf("")
 
@@ -52,20 +55,33 @@ class ProviderWebLoginActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        isCaptchaMode = intent.getBooleanExtra(EXTRA_CAPTCHA_MODE, false)
+        captchaUdid = intent.getStringExtra(EXTRA_CAPTCHA_UDID).orEmpty()
         providerId = intent.getStringExtra(EXTRA_PROVIDER_ID).orEmpty()
         providerName = intent.getStringExtra(EXTRA_PROVIDER_NAME).orEmpty().ifBlank { providerId }
         loginUrl = intent.getStringExtra(EXTRA_LOGIN_URL).orEmpty()
         cookieKeyGroups = parseCookieKeyGroups(intent.getStringExtra(EXTRA_COOKIE_KEY_GROUPS).orEmpty())
-        if (providerId.isBlank() || loginUrl.isBlank()) {
+        if ((!isCaptchaMode && providerId.isBlank()) || loginUrl.isBlank()) {
             setResult(RESULT_CANCELED)
             finish()
             return
         }
-        statusMessage = getString(R.string.provider_login_cookie_hint)
+        statusMessage = if (isCaptchaMode) {
+            "请完成安全验证，完成后将自动继续发送验证码"
+        } else {
+            getString(R.string.provider_login_cookie_hint)
+        }
 
         cookieManager().setAcceptCookie(true)
+        if (isCaptchaMode && captchaUdid.isNotBlank()) {
+            val cookieValue = "udid=$captchaUdid; domain=.qq.com; path=/"
+            cookieManager().setCookie("https://y.qq.com", cookieValue)
+            cookieManager().setCookie("https://c.y.qq.com", cookieValue)
+            cookieManager().setCookie("https://safety.music.qq.com", cookieValue)
+            cookieManager().flush()
+        }
         val userAgent = loginUserAgent()
-        val useMobileViewport = providerId == "bilibili"
+        val useMobileViewport = isCaptchaMode || providerId == "bilibili"
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -76,10 +92,32 @@ class ProviderWebLoginActivity : ComponentActivity() {
             cookieManager().setAcceptThirdPartyCookies(this, true)
             webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val uri = request.url
+                    if (isCaptchaMode && uri.scheme == "qqmusic") {
+                        val pRaw = uri.getQueryParameter("p").orEmpty()
+                        val passed = runCatching {
+                            val obj = JSONObject(pRaw)
+                            obj.optString("status") == "0" || obj.optInt("status", -1) == 0
+                        }.getOrDefault(false)
+                        if (passed) {
+                            setResult(RESULT_OK)
+                            finish()
+                        } else {
+                            setResult(RESULT_CANCELED)
+                            finish()
+                        }
+                        return true
+                    }
+                    return false
+                }
+
                 override fun onPageFinished(view: WebView, url: String?) {
                     super.onPageFinished(view, url)
                     cookieManager().flush()
-                    finishWithCookies(url, auto = true)
+                    if (!isCaptchaMode) {
+                        finishWithCookies(url, auto = true)
+                    }
                 }
             }
         }
@@ -104,7 +142,16 @@ class ProviderWebLoginActivity : ComponentActivity() {
                                 }
                             },
                             actions = {
-                                TextButton(onClick = { finishWithCookies(webView.url, auto = false) }) {
+                                TextButton(
+                                    onClick = {
+                                        if (isCaptchaMode) {
+                                            setResult(RESULT_OK)
+                                            finish()
+                                        } else {
+                                            finishWithCookies(webView.url, auto = false)
+                                        }
+                                    },
+                                ) {
                                     Text(getString(R.string.done))
                                 }
                             },
@@ -139,7 +186,7 @@ class ProviderWebLoginActivity : ComponentActivity() {
     }
 
     private fun loginUserAgent(): String {
-        return if (providerId == "bilibili") MOBILE_USER_AGENT else DESKTOP_USER_AGENT
+        return if (isCaptchaMode || providerId == "bilibili") MOBILE_USER_AGENT else DESKTOP_USER_AGENT
     }
 
     private fun webLoginThemeMode(): ThemeMode {
@@ -305,6 +352,8 @@ class ProviderWebLoginActivity : ComponentActivity() {
         private const val EXTRA_PROVIDER_NAME = "provider_name"
         private const val EXTRA_LOGIN_URL = "login_url"
         private const val EXTRA_COOKIE_KEY_GROUPS = "cookie_key_groups"
+        private const val EXTRA_CAPTCHA_MODE = "captcha_mode"
+        private const val EXTRA_CAPTCHA_UDID = "captcha_udid"
         private const val PREFS_NAME = "fuo_settings"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_THEME_COLOR_SCHEME = "theme_color_scheme"
@@ -328,6 +377,15 @@ class ProviderWebLoginActivity : ComponentActivity() {
                 .putExtra(EXTRA_PROVIDER_NAME, provider.providerName)
                 .putExtra(EXTRA_LOGIN_URL, loginConfig.loginUrl)
                 .putExtra(EXTRA_COOKIE_KEY_GROUPS, keyGroups.toString())
+        }
+
+        fun createCaptchaIntent(context: Context, securityUrl: String, udid: String): Intent {
+            return Intent(context, ProviderWebLoginActivity::class.java)
+                .putExtra(EXTRA_CAPTCHA_MODE, true)
+                .putExtra(EXTRA_CAPTCHA_UDID, udid)
+                .putExtra(EXTRA_PROVIDER_ID, "qqmusic")
+                .putExtra(EXTRA_PROVIDER_NAME, "安全验证")
+                .putExtra(EXTRA_LOGIN_URL, securityUrl)
         }
 
         fun clearWebLoginState() {

@@ -117,6 +117,16 @@ class MainActivity : ComponentActivity() {
                 }
                 pendingWebLoginProviderId = null
             }
+            var pendingCaptchaCallbacks by remember { mutableStateOf<Pair<() -> Unit, () -> Unit>?>(null) }
+            val smsCaptchaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                val callbacks = pendingCaptchaCallbacks
+                pendingCaptchaCallbacks = null
+                if (result.resultCode == RESULT_OK) {
+                    callbacks?.first?.invoke()
+                } else {
+                    callbacks?.second?.invoke()
+                }
+            }
             val ytmusicHeaderFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 if (uri != null) {
                     appUiGraph.providerAuth.loginYtmusicWithHeaderFile(readText(uri))
@@ -257,6 +267,16 @@ class MainActivity : ComponentActivity() {
                         },
                         onImportLocalPlaylistFile = {
                             localPlaylistFileLauncher.launch(arrayOf("text/plain", "application/octet-stream", "application/x-fuo", "*/*"))
+                        },
+                        onOpenSmsCaptchaVerification = { securityUrl, udid, onVerified, onCancelled ->
+                            pendingCaptchaCallbacks = onVerified to onCancelled
+                            smsCaptchaLauncher.launch(
+                                ProviderWebLoginActivity.createCaptchaIntent(
+                                    context = this@MainActivity,
+                                    securityUrl = securityUrl,
+                                    udid = udid,
+                                ),
+                            )
                         },
                         onExportLocalPlaylistFile = { fileName, content ->
                             pendingLocalPlaylistExport = PendingLocalPlaylistExport(fileName, content)

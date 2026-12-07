@@ -8,6 +8,8 @@ enum class ProviderLoginMode {
     Cookie,
     Headers,
     OAuth,
+    QrCode,
+    Sms,
 }
 
 @Serializable

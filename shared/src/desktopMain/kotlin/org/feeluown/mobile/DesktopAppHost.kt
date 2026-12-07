@@ -29,6 +29,7 @@ fun DesktopAppHost(
 ) {
     val container = remember(audioCaptureApi) { DesktopAppContainer(audioCaptureApi) }
     var activeWebLoginProvider by remember { mutableStateOf<ProviderInfo?>(null) }
+    var activeSmsCaptcha by remember { mutableStateOf<Triple<String, String, Pair<() -> Unit, () -> Unit>>?>(null) }
     installDesktopFfmMpvVideoControllerFactory(
         nativeApi = nativeMpvApi,
         videoDecodeMode = container::desktopVideoDecodeMode,
@@ -67,6 +68,16 @@ fun DesktopAppHost(
                         },
                     )
                 }
+                activeSmsCaptcha?.let { (securityUrl, udid, callbacks) ->
+                    DesktopSmsCaptchaWebView(
+                        securityUrl = securityUrl,
+                        udid = udid,
+                        onResult = { verified ->
+                            activeSmsCaptcha = null
+                            if (verified) callbacks.first() else callbacks.second()
+                        },
+                    )
+                }
             }
         }
     }
@@ -95,6 +106,9 @@ fun DesktopAppHost(
                 onExportLocalPlaylistFile = container::exportLocalPlaylistFile,
                 desktopVideoSettingsAvailable = true,
                 appVersionInfo = desktopAppVersionInfo(),
+                onOpenSmsCaptchaVerification = { securityUrl, udid, onVerified, onCancelled ->
+                    activeSmsCaptcha = Triple(securityUrl, udid, onVerified to onCancelled)
+                },
             ),
         )
     }

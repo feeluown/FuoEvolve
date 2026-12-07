@@ -17,6 +17,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import dev.nucleusframework.webview.cookie.Cookie
 import dev.nucleusframework.webview.web.WebView
 import dev.nucleusframework.webview.web.rememberWebViewNavigator
 import dev.nucleusframework.webview.web.rememberWebViewState
@@ -125,6 +127,90 @@ internal fun DesktopProviderWebLogin(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { finish(DesktopWebLoginResult.Cancelled) }) {
+                    Icon(Icons.Default.Close, contentDescription = "关闭")
+                }
+            }
+            HorizontalDivider()
+            Box(Modifier.fillMaxSize().weight(1f)) {
+                WebView(
+                    state = state,
+                    navigator = navigator,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (state.isLoading) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DesktopSmsCaptchaWebView(
+    securityUrl: String,
+    udid: String,
+    onResult: (verified: Boolean) -> Unit,
+) {
+    val state = rememberWebViewState(securityUrl) {
+        customUserAgentString = MOBILE_USER_AGENT
+        isJavaScriptEnabled = true
+        desktopWebSettings.incognito = true
+    }
+    val navigator = rememberWebViewNavigator()
+    val currentOnResult by rememberUpdatedState(onResult)
+    var finished by remember(securityUrl) { mutableStateOf(false) }
+
+    fun finish(verified: Boolean) {
+        if (!finished) {
+            finished = true
+            currentOnResult(verified)
+        }
+    }
+
+    LaunchedEffect(securityUrl, udid, state) {
+        if (udid.isNotBlank()) {
+            val cookie = Cookie(name = "udid", value = udid, domain = ".qq.com", path = "/")
+            runCatching { state.cookieManager.setCookie("https://y.qq.com", cookie) }
+            runCatching { state.cookieManager.setCookie("https://c.y.qq.com", cookie) }
+            runCatching { state.cookieManager.setCookie("https://safety.music.qq.com", cookie) }
+            navigator.reload()
+        }
+    }
+
+    LaunchedEffect(state.lastLoadedUrl) {
+        val url = state.lastLoadedUrl.orEmpty()
+        if (url.startsWith("qqmusic://qq.com/ui/setSecureVerificationStatus")) {
+            val passed = url.contains("%22status%22%3A%220%22") || url.contains("\"status\":\"0\"")
+            finish(passed)
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(1f),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = navigator::reload) {
+                    Icon(Icons.Default.Refresh, contentDescription = "刷新")
+                }
+                Text(
+                    text = "安全验证",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { finish(true) }) {
+                    Text("已完成验证")
+                }
+                IconButton(onClick = { finish(false) }) {
                     Icon(Icons.Default.Close, contentDescription = "关闭")
                 }
             }

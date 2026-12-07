@@ -11,9 +11,15 @@ import org.feeluown.mobile.ProviderFeatureCategory
 import org.feeluown.mobile.ProviderFeatureFilterCodec
 import org.feeluown.mobile.ProviderMediaItemDetail
 import org.feeluown.mobile.ProviderPlaylist
+import org.feeluown.mobile.ProviderQrCode
+import org.feeluown.mobile.ProviderQrLoginChannel
+import org.feeluown.mobile.ProviderQrPollResult
 import org.feeluown.mobile.ProviderSearchResults
+import org.feeluown.mobile.ProviderSmsSendResult
 import org.feeluown.mobile.provider.core.KotlinMusicProvider
+import org.feeluown.mobile.provider.core.ProviderQrLoginCapability
 import org.feeluown.mobile.provider.core.ProviderRuntimeDependencies
+import org.feeluown.mobile.provider.core.ProviderSmsLoginCapability
 
 /**
  * QQ Music module-local content/library composition.
@@ -23,6 +29,10 @@ import org.feeluown.mobile.provider.core.ProviderRuntimeDependencies
  */
 internal class QQMusicCompositeProvider(
     dependencies: ProviderRuntimeDependencies,
+    private val sessionManager: QQMusicSessionManager = QQMusicSessionManager(
+        dependencies.http,
+        dependencies.credentials,
+    ),
     private val content: QQMusicContentProvider = QQMusicContentProvider(
         dependencies.http,
         dependencies.credentials,
@@ -30,6 +40,7 @@ internal class QQMusicCompositeProvider(
     private val userLibrary: QQMusicUserLibrary = QQMusicUserLibrary(
         dependencies.http,
         dependencies.credentials,
+        sessionManager,
     ),
     private val followedArtists: QQMusicFollowedArtistsLoader = QQMusicFollowedArtistsLoader(
         dependencies.http,
@@ -39,7 +50,12 @@ internal class QQMusicCompositeProvider(
         dependencies.http,
         dependencies.credentials,
     ),
-) : KotlinMusicProvider {
+) : KotlinMusicProvider, ProviderQrLoginCapability, ProviderSmsLoginCapability {
+    private val nativeLoginClient = QQMusicNativeLoginClient(
+        http = dependencies.http,
+        sessionManager = sessionManager,
+        authStateProvider = { authState() },
+    )
     override val id: String get() = content.id
     override val name: String get() = content.name
     override val info get() = content.info
@@ -63,7 +79,22 @@ internal class QQMusicCompositeProvider(
     override suspend fun lyrics(track: MusicTrack) = content.lyrics(track)
     override suspend fun lyricsSearchKeyword(track: MusicTrack) = content.lyricsSearchKeyword(track)
 
-    override suspend fun authState(): ProviderAuthState = enrichAuth(content.authState())
+    override suspend fun authState(): ProviderAuthState {
+        sessionManager.ensureFreshCredentials()
+        return enrichAuth(content.authState())
+    }
+
+    override suspend fun createQrCode(channel: ProviderQrLoginChannel): ProviderQrCode =
+        nativeLoginClient.createQrCode(channel)
+
+    override suspend fun pollQrCode(qrCode: ProviderQrCode): ProviderQrPollResult =
+        nativeLoginClient.pollQrCode(qrCode)
+
+    override suspend fun sendSmsAuthCode(phoneNumber: String, countryCode: Int): ProviderSmsSendResult =
+        nativeLoginClient.sendSmsAuthCode(phoneNumber, countryCode)
+
+    override suspend fun loginWithSmsCode(phoneNumber: String, code: String): ProviderAuthState =
+        nativeLoginClient.loginWithSmsCode(phoneNumber, code)
 
     override suspend fun loginWithCookies(cookiesJson: String): ProviderAuthState =
         enrichAuth(content.loginWithCookies(cookiesJson))
