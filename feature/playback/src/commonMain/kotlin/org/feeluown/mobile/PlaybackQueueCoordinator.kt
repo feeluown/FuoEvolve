@@ -147,15 +147,20 @@ internal class PlaybackQueueCoordinator(
         )
     }
 
-    override fun next() {
-        updateTrackChangeDirection(TrackChangeDirection.Next)
-        if (queueState.repeatMode == RepeatMode.SINGLE) {
-            if (playPlaybackPartOffset(1, wrap = true)) return
-            (queueState.currentTrack() ?: fallbackTrack())?.let { track ->
-                startTrack(track, 0, null, PlaybackStartReason.AUTO_NEXT)
-            }
+    fun advanceAfterEnd() {
+        if (queueState.repeatMode != RepeatMode.SINGLE) {
+            next()
             return
         }
+        updateTrackChangeDirection(TrackChangeDirection.Next)
+        if (playPlaybackPartOffset(1, wrap = true)) return
+        (queueState.currentTrack() ?: fallbackTrack())?.let { track ->
+            startTrack(track, 0, null, PlaybackStartReason.AUTO_NEXT)
+        }
+    }
+
+    override fun next() {
+        updateTrackChangeDirection(TrackChangeDirection.Next)
         if (playPlaybackPartOffset(1)) return
         if (queueState.currentIsUpNext) {
             queueState.currentUpNextTrack = null
@@ -192,13 +197,6 @@ internal class PlaybackQueueCoordinator(
 
     override fun previous() {
         updateTrackChangeDirection(TrackChangeDirection.Previous)
-        if (queueState.repeatMode == RepeatMode.SINGLE) {
-            if (playPlaybackPartOffset(-1, wrap = true)) return
-            (queueState.currentTrack() ?: fallbackTrack())?.let { track ->
-                startTrack(track, 0, null, PlaybackStartReason.AUTO_NEXT)
-            }
-            return
-        }
         if (playPlaybackPartOffset(-1)) return
         if (queueState.currentIsUpNext) {
             queueState.currentUpNextTrack = null

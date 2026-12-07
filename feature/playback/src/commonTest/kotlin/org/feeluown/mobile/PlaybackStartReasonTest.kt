@@ -139,7 +139,7 @@ class PlaybackStartReasonTest {
             nextTransaction = queue.activePlaybackTransaction()
         }
 
-        coordinator.next()
+        coordinator.advanceAfterEnd()
 
         assertEquals(second, startedTrack)
         assertEquals(PlaybackStartReason.AUTO_NEXT, nextTransaction?.reason)

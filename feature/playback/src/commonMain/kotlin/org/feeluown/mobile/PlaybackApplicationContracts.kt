@@ -374,4 +374,7 @@ interface PlaybackEngine {
     fun seekTo(positionMs: Long)
     fun setVolume(volume: Double) = Unit
     fun setStopAfterCurrentTrack(enabled: Boolean) = Unit
+
+    /** Engines with native lookahead must surface logical track completion for shared repeat policy. */
+    fun setSingleTrackRepeatEnabled(enabled: Boolean) = Unit
 }

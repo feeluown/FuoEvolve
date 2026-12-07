@@ -70,6 +70,7 @@ class FuoPlaybackService : MediaSessionService() {
     private var pendingPreloadError: String? = null
     private var stopAfterCurrentTrack = false
     private var holdAtCurrentEnd = false
+    private var pausedAtMediaItemEnd = false
     private var colorOsTranslationAvailable = false
     // Playback resolution completes asynchronously. A disconnect (or pause command) must stop
     // its eventual play() call, not just pause the currently prepared ExoPlayer instance.
@@ -187,6 +188,7 @@ class FuoPlaybackService : MediaSessionService() {
                         val prepared = mediaItem?.mediaId?.let(preparedItems::get) ?: return
                         if (activePlayback?.mediaItem?.mediaId != prepared.mediaItem.mediaId) {
                             holdAtCurrentEnd = false
+                            pausedAtMediaItemEnd = false
                         }
                         activePlayback = prepared
                         activePlaybackHasReachedReady = player.playbackState == Player.STATE_READY
@@ -194,7 +196,7 @@ class FuoPlaybackService : MediaSessionService() {
                             toPlatformTimedLyrics(prepared.payload.lyrics)?.translationLyric != null,
                         )
                         enqueueRemainingParts(prepared)
-                        applyStopAfterCurrentTrackGate()
+                        applyLogicalTrackEndGate()
                         publishPlaybackState()
                         preloadNext()
                     }
@@ -207,6 +209,8 @@ class FuoPlaybackService : MediaSessionService() {
                     }
 
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        pausedAtMediaItemEnd = !playWhenReady &&
+                            reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
                         publishPlaybackState()
                     }
 
@@ -224,6 +228,7 @@ class FuoPlaybackService : MediaSessionService() {
                         reason: Int,
                     ) {
                         if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                            pausedAtMediaItemEnd = false
                             playbackDiagnostics.onSeek(newPosition.mediaItem?.mediaId)
                         }
                         publishPlaybackState()
@@ -247,6 +252,12 @@ class FuoPlaybackService : MediaSessionService() {
                 })
             }
         player = exoPlayer
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            singleTrackRepeatEnabled.collect { enabled ->
+                applyLogicalTrackEndGate()
+                if (!enabled && activePlayback != null) preloadNext()
+            }
+        }
         headphoneDisconnectMonitor = AndroidHeadphoneDisconnectMonitor(this, ::pauseOnHeadphoneDisconnect)
         settingsJob = (application as? FuoEvolveApplication)?.settingsRepository?.let { settingsRepository ->
             serviceScope.launch {
@@ -351,7 +362,7 @@ class FuoPlaybackService : MediaSessionService() {
                     holdAtCurrentEnd = true
                 }
                 stopAfterCurrentTrack = enabled
-                applyStopAfterCurrentTrackGate()
+                applyLogicalTrackEndGate()
                 publishPlaybackState()
             }
             ACTION_SET_COLOROS_TRANSLATION_AVAILABLE -> {
@@ -437,6 +448,7 @@ class FuoPlaybackService : MediaSessionService() {
         activePlaybackHasReachedReady = false
         pendingPreloadError = null
         holdAtCurrentEnd = false
+        pausedAtMediaItemEnd = false
         pauseRequestedDuringLoad = false
         activeGeneration = plan.generation
         updateColorOsTranslationAvailability(false)
@@ -463,7 +475,7 @@ class FuoPlaybackService : MediaSessionService() {
                         toPlatformTimedLyrics(prepared.payload.lyrics)?.translationLyric != null,
                     )
                     player?.run {
-                        applyStopAfterCurrentTrackGate()
+                        applyLogicalTrackEndGate()
                         setMediaSource(prepared.mediaSource)
                         prepare()
                         if (!pauseRequestedDuringLoad) play()
@@ -829,18 +841,25 @@ class FuoPlaybackService : MediaSessionService() {
         )
     }
 
-    private fun applyStopAfterCurrentTrackGate() {
-        player?.setPauseAtEndOfMediaItems(
-            stopAfterCurrentTrack && isFinalPlaybackPart(activePlayback),
-        )
+    private fun applyLogicalTrackEndGate() {
+        player?.setPauseAtEndOfMediaItems(shouldPauseAtLogicalTrackEnd())
     }
 
+    // Keep Media3's lookahead from bypassing the shared completion handler. It decides
+    // whether to finish a sleep timer or repeat the track; intermediate parts keep playing.
+    private fun shouldPauseAtLogicalTrackEnd(): Boolean =
+        shouldPauseAtAndroidLogicalTrackEnd(
+            isFinalPart = isFinalPlaybackPart(activePlayback),
+            stopAfterCurrentTrack = stopAfterCurrentTrack,
+            singleTrackRepeatEnabled = singleTrackRepeatEnabled.value,
+        )
+
     private fun shouldHoldAtCurrentEnd(): Boolean =
-        holdAtCurrentEnd || (stopAfterCurrentTrack && isFinalPlaybackPart(activePlayback))
+        pausedAtMediaItemEnd || holdAtCurrentEnd || shouldPauseAtLogicalTrackEnd()
 
     private fun isAtCurrentPlaybackEnd(): Boolean {
         val currentPlayer = player ?: return false
-        if (currentPlayer.playbackState == Player.STATE_ENDED) return true
+        if (pausedAtMediaItemEnd || currentPlayer.playbackState == Player.STATE_ENDED) return true
         val duration = currentPlayer.duration
         return duration > 0L && currentPlayer.currentPosition >= duration
     }
@@ -1063,6 +1082,12 @@ class FuoPlaybackService : MediaSessionService() {
 
         fun resume(context: Context) {
             start(context, Intent(context, FuoPlaybackService::class.java).setAction(ACTION_RESUME))
+        }
+
+        private val singleTrackRepeatEnabled = MutableStateFlow(false)
+
+        internal fun setSingleTrackRepeatEnabled(enabled: Boolean) {
+            singleTrackRepeatEnabled.value = enabled
         }
 
         fun setStopAfterCurrentTrack(context: Context, enabled: Boolean) {
