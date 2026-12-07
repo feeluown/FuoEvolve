@@ -195,7 +195,52 @@ class PlaybackQueueCoordinatorTest {
     }
 
     @Test
-    fun singleRepeatWrapsPlaybackPartsWithoutChangingTrack() = runTest {
+    fun manualNextAndPreviousChangeTracksInSingleRepeatMode() = runTest {
+        val first = track("main:1")
+        val second = track("main:2")
+        val third = track("main:3")
+        val queue = PlaybackQueueController().apply {
+            mainQueue = listOf(first, second, third)
+            mainQueueIndex = 1
+            repeatMode = RepeatMode.SINGLE
+        }
+        val started = mutableListOf<MusicTrack>()
+        val coordinator = coordinator(queue = queue, onStart = { track, _, _ -> started += track })
+
+        coordinator.next()
+        coordinator.next()
+        coordinator.previous()
+        coordinator.previous()
+        coordinator.previous()
+
+        assertEquals(listOf(third, second, first), started)
+        assertEquals(0, queue.mainQueueIndex)
+        assertEquals(RepeatMode.SINGLE, queue.repeatMode)
+    }
+
+    @Test
+    fun naturalEndRepeatsCurrentTrackWithoutConsumingPendingQueue() = runTest {
+        val first = track("main:1")
+        val next = track("main:2")
+        val pending = track("upnext:1")
+        val queue = PlaybackQueueController().apply {
+            mainQueue = listOf(first, next)
+            mainQueueIndex = 0
+            upNextQueue = listOf(pending)
+            repeatMode = RepeatMode.SINGLE
+        }
+        var started: MusicTrack? = null
+        val coordinator = coordinator(queue = queue, onStart = { track, _, _ -> started = track })
+
+        coordinator.advanceAfterEnd()
+
+        assertEquals(first, started)
+        assertEquals(0, queue.mainQueueIndex)
+        assertEquals(listOf(pending), queue.upNextQueue)
+    }
+
+    @Test
+    fun naturalEndWrapsPlaybackPartsInSingleRepeatMode() = runTest {
         val current = track("main:1")
         val queue = PlaybackQueueController().apply {
             mainQueue = listOf(current)
@@ -213,7 +258,7 @@ class PlaybackQueueCoordinatorTest {
             onStart = { track, skipped, part -> started = StartRequest(track, skipped, part) },
         )
 
-        coordinator.next()
+        coordinator.advanceAfterEnd()
 
         assertEquals(current, started?.track)
         assertEquals(0, started?.partIndex)

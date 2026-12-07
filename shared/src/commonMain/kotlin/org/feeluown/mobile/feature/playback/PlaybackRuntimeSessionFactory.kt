@@ -167,10 +167,6 @@ internal fun playbackRuntimeCanGoNext(
     queueState: PlaybackQueueState,
 ): Boolean {
     val queueTrack = queueState.currentTrack()
-    if (queueState.repeatMode == RepeatMode.SINGLE) {
-        return queueTrack != null || playbackState.currentTrack != null
-    }
-
     val parts = playbackState.playbackParts
     val partIndex = playbackState.currentPartIndex
     if (queueTrack != null && partIndex in parts.indices && partIndex < parts.lastIndex) return true
@@ -187,10 +183,6 @@ internal fun playbackRuntimeCanGoPrevious(
     queueState: PlaybackQueueState,
 ): Boolean {
     val queueTrack = queueState.currentTrack()
-    if (queueState.repeatMode == RepeatMode.SINGLE) {
-        return queueTrack != null || playbackState.currentTrack != null
-    }
-
     val parts = playbackState.playbackParts
     val partIndex = playbackState.currentPartIndex
     if (queueTrack != null && partIndex in parts.indices && partIndex > 0) return true
