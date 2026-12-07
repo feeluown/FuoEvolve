@@ -3,7 +3,9 @@ package org.feeluown.mobile.provider.qqmusic
 import org.feeluown.mobile.provider.core.CapabilityDelegatingProvider
 import org.feeluown.mobile.provider.core.KotlinMusicProvider
 import org.feeluown.mobile.provider.core.KotlinProviderFactory
+import org.feeluown.mobile.provider.core.ProviderQrLoginCapability
 import org.feeluown.mobile.provider.core.ProviderRuntimeDependencies
+import org.feeluown.mobile.provider.core.ProviderSmsLoginCapability
 
 /** Compile-time plugin entry for the QQ Music provider module. */
 object QQMusicProviderFactory : KotlinProviderFactory {
@@ -29,7 +31,7 @@ object QQMusicProviderFactory : KotlinProviderFactory {
             http = dependencies.http,
             credentials = dependencies.credentials,
         )
-        return CapabilityDelegatingProvider(
+        val delegated = CapabilityDelegatingProvider(
             base = base,
             presentation = composite,
             account = composite,
@@ -38,5 +40,18 @@ object QQMusicProviderFactory : KotlinProviderFactory {
             library = composite,
             playback = base,
         )
+        return QQMusicApplicationProvider(
+            provider = delegated,
+            qrLogin = composite,
+            smsLogin = composite,
+        )
     }
 }
+
+private class QQMusicApplicationProvider(
+    private val provider: KotlinMusicProvider,
+    private val qrLogin: ProviderQrLoginCapability,
+    private val smsLogin: ProviderSmsLoginCapability,
+) : KotlinMusicProvider by provider,
+    ProviderQrLoginCapability by qrLogin,
+    ProviderSmsLoginCapability by smsLogin

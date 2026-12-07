@@ -9,8 +9,12 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import org.feeluown.mobile.provider.core.InMemoryProviderCredentialStore
 import org.feeluown.mobile.provider.core.ProviderCredentials
+import org.feeluown.mobile.provider.core.ProviderQrLoginCapability
+import org.feeluown.mobile.provider.core.ProviderRuntimeDependencies
+import org.feeluown.mobile.provider.core.ProviderSmsLoginCapability
 import org.feeluown.mobile.provider.core.network.ProviderHttpClient
 import org.feeluown.mobile.provider.qqmusic.QQMusicNativeLoginClient
+import org.feeluown.mobile.provider.qqmusic.QQMusicProviderFactory
 import org.feeluown.mobile.provider.qqmusic.QQMusicSessionManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -290,6 +294,17 @@ class QQMusicNativeLoginTest {
         assertEquals("W_X_NEW_KEY", updated.cookies["musickey"])
         assertEquals("W_X_NEW_KEY", updated.cookies["qqmusic_key"])
         assertEquals("NEW_REFRESH_KEY", updated.cookies["refresh_key"])
+        http.close()
+    }
+
+    @Test
+    fun factoryCreatedProviderExposesQrAndSmsLoginCapabilities() {
+        val http = ProviderHttpClient(HttpClient(MockEngine) { engine { addHandler { error("unused") } } })
+        val provider = QQMusicProviderFactory.create(
+            ProviderRuntimeDependencies(http, InMemoryProviderCredentialStore()),
+        )
+        assertTrue(provider is ProviderQrLoginCapability)
+        assertTrue(provider is ProviderSmsLoginCapability)
         http.close()
     }
 }
