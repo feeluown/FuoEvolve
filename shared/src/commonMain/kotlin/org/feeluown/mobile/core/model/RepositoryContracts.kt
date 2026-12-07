@@ -45,6 +45,7 @@ interface LocalMusicRepository {
     suspend fun isDatabaseReady(): Boolean = false
     suspend fun isDatabaseStale(): Boolean = true
     suspend fun directories(): List<LocalMusicDirectory>
+    suspend fun refreshDirectories(): List<LocalMusicDirectory> = directories()
     suspend fun tracks(): List<MusicTrack>
     suspend fun refreshDatabase(): List<MusicTrack>
     suspend fun search(keyword: String): List<MusicTrack>

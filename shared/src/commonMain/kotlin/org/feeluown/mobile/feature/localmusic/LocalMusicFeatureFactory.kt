@@ -56,6 +56,7 @@ fun createLocalMusicFeatureController(
         override suspend fun refreshDatabase(): List<MusicTrack> = repository.refreshDatabase()
         override suspend fun tracks(): List<MusicTrack> = repository.tracks()
         override suspend fun directories(): List<LocalMusicDirectory> = repository.directories()
+        override suspend fun refreshDirectories(): List<LocalMusicDirectory> = repository.refreshDirectories()
         override suspend fun updateMetadata(track: MusicTrack, title: String, artists: String, album: String) {
             repository.updateMetadata(track, LocalTrackMetadata(title, artists, album))
         }

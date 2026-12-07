@@ -55,6 +55,7 @@ internal object DesktopUnsupportedLocalMusicRepository : LocalMusicRepository {
     override suspend fun isDatabaseReady(): Boolean = delegate.isDatabaseReady()
     override suspend fun isDatabaseStale(): Boolean = delegate.isDatabaseStale()
     override suspend fun directories(): List<LocalMusicDirectory> = delegate.directories()
+    override suspend fun refreshDirectories(): List<LocalMusicDirectory> = delegate.refreshDirectories()
     override suspend fun tracks(): List<MusicTrack> = delegate.tracks()
     override suspend fun refreshDatabase(): List<MusicTrack> = delegate.refreshDatabase()
     override suspend fun search(keyword: String): List<MusicTrack> = delegate.search(keyword)

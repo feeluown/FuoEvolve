@@ -34,6 +34,7 @@ interface LocalMusicRepositoryPort<Track, Directory> {
     suspend fun refreshDatabase(): List<Track>
     suspend fun tracks(): List<Track>
     suspend fun directories(): List<Directory>
+    suspend fun refreshDirectories(): List<Directory> = directories()
     suspend fun updateMetadata(track: Track, title: String, artists: String, album: String)
     suspend fun saveLyrics(track: Track, lyrics: String)
 }
@@ -417,7 +418,7 @@ private class DefaultLocalMusicFeatureOwner<Track, Provider, Directory, ViewMode
         scope.launch {
             runCatching {
                 updateScanSettings()
-                repository.directories()
+                repository.refreshDirectories()
             }.onSuccess { directories ->
                 mutableUiState.value = uiState.value.copy(directories = directories, errorMessage = null)
                 val selected = uiState.value.selectedDirectoryId
