@@ -67,8 +67,25 @@ internal class DesktopLocalMusicRepository(
     }
 
     override suspend fun directories(): List<LocalMusicDirectory> = withContext(Dispatchers.IO) {
-        val all = loadTracks()
-        all.groupBy { it.localDirectoryId.orEmpty() }
+        directorySummary(loadTracks())
+    }
+
+    override suspend fun refreshDirectories(): List<LocalMusicDirectory> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val files = scanAudioFiles()
+            val fingerprint = computeFingerprint(files)
+            val stored = readIndex()
+            val tracks = if (stored == null || stored.fingerprint != fingerprint) {
+                rebuildIndexLocked(files, fingerprint)
+            } else {
+                cachedTracks ?: stored.tracks.also { cachedTracks = it }
+            }
+            directorySummary(tracks)
+        }
+    }
+
+    private fun directorySummary(tracks: List<MusicTrack>): List<LocalMusicDirectory> =
+        tracks.groupBy { it.localDirectoryId.orEmpty() }
             .filterKeys { it.isNotBlank() }
             .map { (directoryId, tracks) ->
                 LocalMusicDirectory(
@@ -79,7 +96,6 @@ internal class DesktopLocalMusicRepository(
                 )
             }
             .sortedBy { it.name.lowercase(Locale.ROOT) }
-    }
 
     override suspend fun tracks(): List<MusicTrack> = withContext(Dispatchers.IO) {
         filterTracks(loadTracks())
@@ -87,34 +103,38 @@ internal class DesktopLocalMusicRepository(
 
     override suspend fun refreshDatabase(): List<MusicTrack> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val overrides = readMetadataOverrides()
-            val scanned = scanAudioFiles().mapNotNull { file ->
-                val metadata = runCatching { metadataReader(file.path) }.getOrNull() ?: return@mapNotNull null
-                val uri = file.path.toUri().toString()
-                val override = overrides[uri]
-                val lyrics = readLyrics(file.path)
-                MusicTrack(
-                    id = "local:${stableHash(uri)}",
-                    title = override?.title?.ifBlank { metadata.title } ?: metadata.title,
-                    artists = override?.artists ?: metadata.artists,
-                    album = override?.album ?: metadata.album,
-                    source = "local",
-                    sourceType = TrackSourceType.LocalMediaStore,
-                    durationMs = metadata.durationMs,
-                    localUri = uri,
-                    localDirectoryId = file.directoryId,
-                    lyrics = lyrics,
-                )
-            }.sortedWith(
-                compareBy<MusicTrack> { it.artists.lowercase(Locale.ROOT) }
-                    .thenBy { it.album.lowercase(Locale.ROOT) }
-                    .thenBy { it.title.lowercase(Locale.ROOT) },
-            )
-            val fingerprint = computeFingerprint()
-            writeIndex(DesktopLocalMusicIndex(fingerprint, scanned))
-            cachedTracks = scanned
-            filterTracks(scanned)
+            val files = scanAudioFiles()
+            filterTracks(rebuildIndexLocked(files, computeFingerprint(files)))
         }
+    }
+
+    private fun rebuildIndexLocked(files: List<DesktopAudioFile>, fingerprint: String): List<MusicTrack> {
+        val overrides = readMetadataOverrides()
+        val scanned = files.mapNotNull { file ->
+            val metadata = runCatching { metadataReader(file.path) }.getOrNull() ?: return@mapNotNull null
+            val uri = file.path.toUri().toString()
+            val override = overrides[uri]
+            val lyrics = readLyrics(file.path)
+            MusicTrack(
+                id = "local:${stableHash(uri)}",
+                title = override?.title?.ifBlank { metadata.title } ?: metadata.title,
+                artists = override?.artists ?: metadata.artists,
+                album = override?.album ?: metadata.album,
+                source = "local",
+                sourceType = TrackSourceType.LocalMediaStore,
+                durationMs = metadata.durationMs,
+                localUri = uri,
+                localDirectoryId = file.directoryId,
+                lyrics = lyrics,
+            )
+        }.sortedWith(
+            compareBy<MusicTrack> { it.artists.lowercase(Locale.ROOT) }
+                .thenBy { it.album.lowercase(Locale.ROOT) }
+                .thenBy { it.title.lowercase(Locale.ROOT) },
+        )
+        writeIndex(DesktopLocalMusicIndex(fingerprint, scanned))
+        cachedTracks = scanned
+        return scanned
     }
 
     override suspend fun search(keyword: String): List<MusicTrack> {
@@ -207,9 +227,9 @@ internal class DesktopLocalMusicRepository(
         }
     }
 
-    private fun computeFingerprint(): String {
+    private fun computeFingerprint(files: List<DesktopAudioFile> = scanAudioFiles()): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        scanAudioFiles()
+        files
             .sortedBy { it.path.toAbsolutePath().normalize().toString() }
             .forEach { file ->
                 val path = file.path

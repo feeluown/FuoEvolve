@@ -10,6 +10,42 @@ import org.feeluown.mobile.LocalMusicScanSettings
 
 class DesktopLocalMusicRepositoryTest {
     @Test
+    fun settingsRefreshBuildsMissingIndexAndReusesItUntilMusicFilesChange() = runBlocking {
+        val temp = Files.createTempDirectory("fuoevolve-local-settings")
+        try {
+            val root = Files.createDirectories(temp.resolve("Music"))
+            val first = Files.createDirectories(root.resolve("First"))
+            Files.write(first.resolve("one.mp3"), byteArrayOf(1))
+            var metadataReads = 0
+            val repository = DesktopLocalMusicRepository(
+                roots = listOf(root),
+                storageRoot = temp.resolve("state"),
+                metadataReader = {
+                    metadataReads += 1
+                    DesktopAudioMetadata(it.fileName.toString(), "", "", 60_000L)
+                },
+            )
+
+            assertFalse(repository.isDatabaseReady())
+            assertEquals(listOf("Music/First/"), repository.refreshDirectories().map { it.id })
+            assertTrue(repository.isDatabaseReady())
+            assertEquals(1, metadataReads)
+            assertEquals(listOf("Music/First/"), repository.refreshDirectories().map { it.id })
+            assertEquals(1, metadataReads)
+
+            val second = Files.createDirectories(root.resolve("Second"))
+            Files.delete(first.resolve("one.mp3"))
+            Files.write(second.resolve("two.mp3"), byteArrayOf(2))
+
+            assertEquals(listOf("Music/Second/"), repository.refreshDirectories().map { it.id })
+            assertEquals(listOf("two.mp3"), repository.tracks().map { it.title })
+            assertEquals(2, metadataReads)
+        } finally {
+            temp.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun scanPersistsTracksAndAppliesDirectoryAndDurationFilters() = runBlocking {
         val temp = Files.createTempDirectory("fuoevolve-local-test")
         val music = Files.createDirectories(temp.resolve("Music/Album"))

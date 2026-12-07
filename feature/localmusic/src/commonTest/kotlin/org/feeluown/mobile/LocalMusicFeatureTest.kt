@@ -35,6 +35,29 @@ class LocalMusicFeatureTest {
         assertEquals(1, repository.refreshCount)
     }
 
+    @Test
+    fun settingsLoadsDirectoriesWithoutOpeningLocalMusic() = runTest {
+        val repository = FakeRepository()
+        val owner = createLocalMusicFeatureOwner(
+            repository = repository,
+            providerRepository = FakeProvider,
+            operations = Operations,
+            providers = { emptyList() },
+            selectedSearchProviderId = { null },
+            isLocalMusicSectionActive = { false },
+            scope = this,
+            openCollectionRoute = {},
+            closeCollectionRoute = {},
+            persistSettings = { _, _, _ -> },
+        )
+
+        owner.refreshDirectories()
+        advanceUntilIdle()
+
+        assertEquals(listOf(Directory("Scanned/")), owner.uiState.value.directories)
+        assertEquals(0, repository.refreshCount)
+    }
+
     private data class Track(val id: String, val title: String)
     private data class Provider(val id: String)
     private data class Directory(val id: String)
@@ -53,6 +76,7 @@ class LocalMusicFeatureTest {
         }
         override suspend fun tracks() = listOf(Track("cached", "Cached"))
         override suspend fun directories() = listOf(Directory("Music/"))
+        override suspend fun refreshDirectories() = listOf(Directory("Scanned/"))
         override suspend fun updateMetadata(track: Track, title: String, artists: String, album: String) = Unit
         override suspend fun saveLyrics(track: Track, lyrics: String) = Unit
     }
