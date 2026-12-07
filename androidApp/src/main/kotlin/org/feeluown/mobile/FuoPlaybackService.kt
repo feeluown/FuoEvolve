@@ -6,6 +6,7 @@ import android.media.MediaCodecList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -20,10 +21,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
@@ -46,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import java.io.IOException
 
 @OptIn(UnstableApi::class)
 class FuoPlaybackService : MediaSessionService() {
@@ -72,6 +77,7 @@ class FuoPlaybackService : MediaSessionService() {
     @Volatile
     private var activeGeneration: Long = 0L
     private var itemSerial: Long = 0L
+    private val playbackDiagnostics = AndroidPlaybackDiagnostics()
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -79,18 +85,73 @@ class FuoPlaybackService : MediaSessionService() {
         val renderersFactory = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                AndroidAudioBufferPolicy.MIN_BUFFER_MS,
+                AndroidAudioBufferPolicy.MAX_BUFFER_MS,
+                AndroidAudioBufferPolicy.START_BUFFER_MS,
+                AndroidAudioBufferPolicy.REBUFFER_MS,
+            )
+            // Keep Media3's byte target as a safeguard for high-bitrate/lossless audio.
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
         val exoPlayer = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
             .setRenderersFactory(renderersFactory)
             .setAudioAttributes(MEDIA_AUDIO_ATTRIBUTES, DEFAULT_PAUSE_ON_OTHER_APP_PLAYBACK)
             .build()
             .also { player ->
                 player.addAnalyticsListener(object : AnalyticsListener {
+                    private var lastBandwidthLogMs: Long? = null
+
+                    override fun onBandwidthEstimate(
+                        eventTime: AnalyticsListener.EventTime,
+                        totalLoadTimeMs: Int,
+                        totalBytesLoaded: Long,
+                        bitrateEstimate: Long,
+                    ) {
+                        val last = lastBandwidthLogMs
+                        if (last != null && eventTime.realtimeMs - last < 10_000L) return
+                        lastBandwidthLogMs = eventTime.realtimeMs
+                        AppLogger.i(TAG, "audio bandwidth estimatedBps=$bitrateEstimate sampleBytes=$totalBytesLoaded sampleMs=$totalLoadTimeMs")
+                    }
+
+                    override fun onLoadCompleted(
+                        eventTime: AnalyticsListener.EventTime,
+                        loadEventInfo: LoadEventInfo,
+                        mediaLoadData: MediaLoadData,
+                    ) {
+                        AppLogger.i(TAG, "audio load completed bytes=${loadEventInfo.bytesLoaded} durationMs=${loadEventInfo.loadDurationMs} window=${eventTime.windowIndex}")
+                    }
+
+                    override fun onLoadError(
+                        eventTime: AnalyticsListener.EventTime,
+                        loadEventInfo: LoadEventInfo,
+                        mediaLoadData: MediaLoadData,
+                        error: IOException,
+                        wasCanceled: Boolean,
+                    ) {
+                        // Avoid logging exception messages or request headers containing signed URLs.
+                        val httpCode = (error as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                        AppLogger.w(TAG, "audio load error type=${error.javaClass.simpleName} httpCode=$httpCode bytes=${loadEventInfo.bytesLoaded} durationMs=${loadEventInfo.loadDurationMs} canceled=$wasCanceled")
+                    }
+
+                    override fun onAudioUnderrun(
+                        eventTime: AnalyticsListener.EventTime,
+                        bufferSize: Int,
+                        bufferSizeMs: Long,
+                        elapsedSinceLastFeedMs: Long,
+                    ) {
+                        AppLogger.w(TAG, "audio underrun bufferBytes=$bufferSize bufferMs=$bufferSizeMs elapsedSinceFeedMs=$elapsedSinceLastFeedMs")
+                    }
+
                     override fun onAudioInputFormatChanged(
                         eventTime: AnalyticsListener.EventTime,
                         format: Format,
                         decoderReuseEvaluation: DecoderReuseEvaluation?,
                     ) {
                         mutableAudioFormatInfo.value = format.toAudioFormatInfo()
+                        AppLogger.i(TAG, "audio format averageBps=${format.averageBitrate} peakBps=${format.peakBitrate} mime=${format.sampleMimeType}")
                     }
 
                     override fun onAudioDecoderInitialized(
@@ -106,6 +167,22 @@ class FuoPlaybackService : MediaSessionService() {
                     }
                 })
                 player.addListener(object : Player.Listener {
+                    override fun onEvents(player: Player, events: Player.Events) {
+                        val item = player.currentMediaItem
+                        val event = playbackDiagnostics.update(
+                            itemId = item?.mediaId,
+                            nowMs = SystemClock.elapsedRealtime(),
+                            playing = player.isPlaying,
+                            waiting = player.playbackState == Player.STATE_BUFFERING &&
+                                player.playWhenReady &&
+                                player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+                        ) ?: return
+                        AppLogger.i(TAG, "audio qos event=${event.kind} source=${item?.mediaMetadata?.extras?.getString("source").orEmpty()} " +
+                            "quality=${item?.mediaMetadata?.extras?.getString("audio_quality").orEmpty()} " +
+                            "durationMs=${event.durationMs} rebufferCount=${event.rebufferCount} " +
+                            "totalRebufferMs=${event.totalRebufferMs} bufferedMs=${player.totalBufferedDuration} positionMs=${player.currentPosition}")
+                    }
+
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         val prepared = mediaItem?.mediaId?.let(preparedItems::get) ?: return
                         if (activePlayback?.mediaItem?.mediaId != prepared.mediaItem.mediaId) {
@@ -146,6 +223,9 @@ class FuoPlaybackService : MediaSessionService() {
                         newPosition: Player.PositionInfo,
                         reason: Int,
                     ) {
+                        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                            playbackDiagnostics.onSeek(newPosition.mediaItem?.mediaId)
+                        }
                         publishPlaybackState()
                     }
 
@@ -371,7 +451,9 @@ class FuoPlaybackService : MediaSessionService() {
         )
         loadJob = serviceScope.launch {
             try {
+                val resolveStartedMs = SystemClock.elapsedRealtime()
                 val prepared = resolvePlayback(first)
+                AppLogger.i(TAG, "audio resolve completed generation=${plan.generation} durationMs=${SystemClock.elapsedRealtime() - resolveStartedMs}")
                 if (activeGeneration != plan.generation) return@launch
                 withContext(Dispatchers.Main) {
                     if (activeGeneration != plan.generation) return@withContext
@@ -681,6 +763,15 @@ class FuoPlaybackService : MediaSessionService() {
             CacheDataSource.Factory()
                 .setCache(AndroidResourceCache.audioCache(this))
                 .setUpstreamDataSourceFactory(upstreamFactory)
+                .setEventListener(object : CacheDataSource.EventListener {
+                    override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
+                        AppLogger.i(TAG, "audio cache read bytes=$cachedBytesRead cacheSizeBytes=$cacheSizeBytes")
+                    }
+
+                    override fun onCacheIgnored(reason: Int) {
+                        AppLogger.w(TAG, "audio cache ignored reason=$reason")
+                    }
+                })
         } else {
             upstreamFactory
         }
