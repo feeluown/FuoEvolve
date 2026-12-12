@@ -30,12 +30,119 @@ data class ProviderDeviceOAuthFlowState(
     val browserOpened: Boolean = false,
 )
 
+enum class CoreProviderQrLoginChannel {
+    WeChat,
+    QQ,
+}
+
+data class CoreProviderQrCode(
+    val providerId: String,
+    val channel: CoreProviderQrLoginChannel,
+    val identifier: String,
+    val imageBytes: ByteArray,
+    val mimeType: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is CoreProviderQrCode) return false
+        return providerId == other.providerId &&
+            channel == other.channel &&
+            identifier == other.identifier &&
+            imageBytes.contentEquals(other.imageBytes) &&
+            mimeType == other.mimeType
+    }
+
+    override fun hashCode(): Int {
+        var result = providerId.hashCode()
+        result = 31 * result + channel.hashCode()
+        result = 31 * result + identifier.hashCode()
+        result = 31 * result + imageBytes.contentHashCode()
+        result = 31 * result + mimeType.hashCode()
+        return result
+    }
+}
+
+sealed interface CoreProviderQrPollResult {
+    data object Pending : CoreProviderQrPollResult
+    data object Scanned : CoreProviderQrPollResult
+    data class Authorized<out Auth>(val authState: Auth) : CoreProviderQrPollResult
+    data object Expired : CoreProviderQrPollResult
+    data object Refused : CoreProviderQrPollResult
+    data class Failed(val message: String) : CoreProviderQrPollResult
+}
+
+sealed interface CoreProviderSmsSendResult {
+    data object Sent : CoreProviderSmsSendResult
+    data class CaptchaRequired(val securityUrl: String, val udid: String) : CoreProviderSmsSendResult
+    data class RateLimited(val message: String) : CoreProviderSmsSendResult
+    data class Failed(val message: String) : CoreProviderSmsSendResult
+}
+
+interface ProviderNativeLoginPort<Auth> {
+    suspend fun createQrCode(providerId: String, channel: CoreProviderQrLoginChannel): CoreProviderQrCode
+    suspend fun pollQrCode(providerId: String, qrCode: CoreProviderQrCode): CoreProviderQrPollResult
+    suspend fun sendSmsCode(providerId: String, phoneNumber: String, countryCode: Int = 86): CoreProviderSmsSendResult
+    suspend fun loginWithSmsCode(providerId: String, phoneNumber: String, code: String): Auth
+}
+
+data class CoreProviderQrLoginState(
+    val providerId: String,
+    val channel: CoreProviderQrLoginChannel,
+    val imageBytes: ByteArray? = null,
+    val mimeType: String = "",
+    val statusMessage: String = "",
+    val isLoading: Boolean = false,
+    val isExpired: Boolean = false,
+    val errorMessage: String? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is CoreProviderQrLoginState) return false
+        return providerId == other.providerId &&
+            channel == other.channel &&
+            ((imageBytes == null && other.imageBytes == null) ||
+                (imageBytes != null && other.imageBytes != null && imageBytes.contentEquals(other.imageBytes))) &&
+            mimeType == other.mimeType &&
+            statusMessage == other.statusMessage &&
+            isLoading == other.isLoading &&
+            isExpired == other.isExpired &&
+            errorMessage == other.errorMessage
+    }
+
+    override fun hashCode(): Int {
+        var result = providerId.hashCode()
+        result = 31 * result + channel.hashCode()
+        result = 31 * result + (imageBytes?.contentHashCode() ?: 0)
+        result = 31 * result + mimeType.hashCode()
+        result = 31 * result + statusMessage.hashCode()
+        result = 31 * result + isLoading.hashCode()
+        result = 31 * result + isExpired.hashCode()
+        result = 31 * result + (errorMessage?.hashCode() ?: 0)
+        return result
+    }
+}
+
+data class CoreProviderSmsLoginState(
+    val providerId: String,
+    val phoneNumber: String = "",
+    val code: String = "",
+    val isSendingCode: Boolean = false,
+    val isSubmitting: Boolean = false,
+    val codeSent: Boolean = false,
+    val pendingCaptchaUrl: String? = null,
+    val pendingCaptchaUdid: String? = null,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+)
+
 data class ProviderAuthFeatureState<Session>(
     val sessions: Session,
     val cookieInputs: Map<String, String> = emptyMap(),
     val headerInputs: Map<String, ProviderAuthHeaderInput> = emptyMap(),
     val oauthInputs: Map<String, ProviderAuthOAuthInput> = emptyMap(),
     val oauthFlow: ProviderDeviceOAuthFlowState? = null,
+    val qrLoginStates: Map<String, CoreProviderQrLoginState> = emptyMap(),
+    val smsLoginStates: Map<String, CoreProviderSmsLoginState> = emptyMap(),
     val feedback: String? = null,
 )
 
@@ -140,6 +247,14 @@ interface ProviderAuthFeatureOwner<Provider, Auth, Session> {
     fun logout(providerId: String)
     fun refreshAll(providers: List<Provider>, refreshUserInfo: Boolean = false)
     fun dismissFeedback(feedback: String)
+    fun startQrLogin(providerId: String, channel: CoreProviderQrLoginChannel) {}
+    fun cancelQrLogin(providerId: String) {}
+    fun onSmsPhoneChange(providerId: String, value: String) {}
+    fun onSmsCodeChange(providerId: String, value: String) {}
+    fun sendSmsLoginCode(providerId: String) {}
+    fun onSmsCaptchaCompleted(providerId: String) {}
+    fun dismissSmsCaptcha(providerId: String) {}
+    fun submitSmsLoginCode(providerId: String) {}
 }
 
 fun <Provider, Auth, Session> createProviderAuthFeatureOwner(
@@ -156,6 +271,7 @@ fun <Provider, Auth, Session> createProviderAuthFeatureOwner(
     authUserName: (Auth) -> String?,
     deviceOAuthProviderId: String,
     onSessionChanged: () -> Unit = {},
+    nativeLoginPort: ProviderNativeLoginPort<Auth>? = null,
 ): ProviderAuthFeatureOwner<Provider, Auth, Session> = DefaultProviderAuthFeatureOwner(
     sessionPort = sessionPort,
     deviceAuthorizationPort = deviceAuthorizationPort,
@@ -170,6 +286,7 @@ fun <Provider, Auth, Session> createProviderAuthFeatureOwner(
     authUserName = authUserName,
     deviceOAuthProviderId = deviceOAuthProviderId,
     onSessionChanged = onSessionChanged,
+    nativeLoginPort = nativeLoginPort,
 )
 
 private class DefaultProviderAuthFeatureOwner<Provider, Auth, Session>(
@@ -186,10 +303,12 @@ private class DefaultProviderAuthFeatureOwner<Provider, Auth, Session>(
     private val authUserName: (Auth) -> String?,
     private val deviceOAuthProviderId: String,
     private val onSessionChanged: () -> Unit,
+    private val nativeLoginPort: ProviderNativeLoginPort<Auth>? = null,
 ) : ProviderAuthFeatureOwner<Provider, Auth, Session> {
     private val mutableState = MutableStateFlow(ProviderAuthFeatureState(sessions = sessionPort.state.value))
     override val state: StateFlow<ProviderAuthFeatureState<Session>> = mutableState.asStateFlow()
     private var deviceOAuthJob: Job? = null
+    private val qrPollJobs = mutableMapOf<String, Job>()
 
     init {
         scope.launch {
@@ -456,6 +575,267 @@ private class DefaultProviderAuthFeatureOwner<Provider, Auth, Session>(
 
     override fun dismissFeedback(feedback: String) {
         if (state.value.feedback == feedback) update { copy(feedback = null) }
+    }
+
+    override fun startQrLogin(providerId: String, channel: CoreProviderQrLoginChannel) {
+        val port = nativeLoginPort ?: return feedback("${providerName(providerId)} 暂不支持扫码登录")
+        qrPollJobs.remove(providerId)?.cancel()
+        update {
+            copy(
+                qrLoginStates = qrLoginStates + (
+                    providerId to CoreProviderQrLoginState(
+                        providerId = providerId,
+                        channel = channel,
+                        statusMessage = "正在生成二维码...",
+                        isLoading = true,
+                    )
+                ),
+            )
+        }
+        val job = scope.launch {
+            val qrCode = try {
+                port.createQrCode(providerId, channel)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (throwable: Throwable) {
+                updateQrState(providerId) {
+                    copy(
+                        isLoading = false,
+                        errorMessage = throwable.message ?: "获取二维码失败",
+                        statusMessage = "获取二维码失败",
+                    )
+                }
+                return@launch
+            }
+
+            val channelLabel = if (channel == CoreProviderQrLoginChannel.WeChat) "微信" else "QQ"
+            updateQrState(providerId) {
+                copy(
+                    imageBytes = qrCode.imageBytes,
+                    mimeType = qrCode.mimeType,
+                    isLoading = false,
+                    isExpired = false,
+                    errorMessage = null,
+                    statusMessage = "请使用${channelLabel}扫描二维码",
+                )
+            }
+
+            while (true) {
+                delay(2_000L)
+                val poll = try {
+                    port.pollQrCode(providerId, qrCode)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (throwable: Throwable) {
+                    updateQrState(providerId) {
+                        copy(errorMessage = throwable.message ?: "扫码状态查询失败")
+                    }
+                    continue
+                }
+                when (poll) {
+                    CoreProviderQrPollResult.Pending -> Unit
+                    CoreProviderQrPollResult.Scanned -> updateQrState(providerId) {
+                        copy(statusMessage = "已扫码，请在手机上确认登录")
+                    }
+                    is CoreProviderQrPollResult.Authorized<*> -> {
+                        val refreshed = runCatching {
+                            sessionPort.refresh(providerId, refreshUserInfo = true)
+                        }.getOrNull()
+                        update { copy(qrLoginStates = qrLoginStates - providerId) }
+                        feedback(
+                            if (refreshed != null) loginFeedback(refreshed)
+                            else "${providerName(providerId)} 登录成功",
+                        )
+                        onSessionChanged()
+                        return@launch
+                    }
+                    CoreProviderQrPollResult.Expired -> {
+                        updateQrState(providerId) {
+                            copy(isExpired = true, statusMessage = "二维码已过期，请刷新重试")
+                        }
+                        return@launch
+                    }
+                    CoreProviderQrPollResult.Refused -> {
+                        updateQrState(providerId) {
+                            copy(isExpired = true, statusMessage = "已取消登录，可刷新二维码重试")
+                        }
+                        return@launch
+                    }
+                    is CoreProviderQrPollResult.Failed -> {
+                        updateQrState(providerId) {
+                            copy(
+                                isExpired = true,
+                                errorMessage = poll.message,
+                                statusMessage = poll.message,
+                            )
+                        }
+                        return@launch
+                    }
+                }
+            }
+        }
+        qrPollJobs[providerId] = job
+    }
+
+    override fun cancelQrLogin(providerId: String) {
+        qrPollJobs.remove(providerId)?.cancel()
+        update { copy(qrLoginStates = qrLoginStates - providerId) }
+    }
+
+    override fun onSmsPhoneChange(providerId: String, value: String) {
+        val current = state.value.smsLoginStates[providerId] ?: CoreProviderSmsLoginState(providerId = providerId)
+        update {
+            copy(
+                smsLoginStates = smsLoginStates + (
+                    providerId to current.copy(phoneNumber = value, errorMessage = null)
+                ),
+            )
+        }
+    }
+
+    override fun onSmsCodeChange(providerId: String, value: String) {
+        val current = state.value.smsLoginStates[providerId] ?: CoreProviderSmsLoginState(providerId = providerId)
+        update {
+            copy(
+                smsLoginStates = smsLoginStates + (
+                    providerId to current.copy(code = value, errorMessage = null)
+                ),
+            )
+        }
+    }
+
+    override fun sendSmsLoginCode(providerId: String) {
+        val port = nativeLoginPort ?: return feedback("${providerName(providerId)} 暂不支持短信验证码登录")
+        val current = state.value.smsLoginStates[providerId] ?: CoreProviderSmsLoginState(providerId = providerId)
+        val phone = current.phoneNumber.trim()
+        if (phone.isEmpty()) {
+            updateSmsState(providerId) { copy(errorMessage = "请输入手机号") }
+            return
+        }
+        scope.launch {
+            updateSmsState(providerId) {
+                copy(
+                    isSendingCode = true,
+                    errorMessage = null,
+                    statusMessage = "正在发送验证码...",
+                    pendingCaptchaUrl = null,
+                    pendingCaptchaUdid = null,
+                )
+            }
+            val result = try {
+                port.sendSmsCode(providerId, phone)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (throwable: Throwable) {
+                CoreProviderSmsSendResult.Failed(throwable.message ?: "发送验证码失败")
+            }
+            when (result) {
+                CoreProviderSmsSendResult.Sent -> updateSmsState(providerId) {
+                    copy(
+                        isSendingCode = false,
+                        codeSent = true,
+                        statusMessage = "验证码已发送，请注意查收短信",
+                        errorMessage = null,
+                    )
+                }
+                is CoreProviderSmsSendResult.CaptchaRequired -> updateSmsState(providerId) {
+                    copy(
+                        isSendingCode = false,
+                        pendingCaptchaUrl = result.securityUrl,
+                        pendingCaptchaUdid = result.udid,
+                        statusMessage = "需要完成安全验证后发送验证码",
+                        errorMessage = null,
+                    )
+                }
+                is CoreProviderSmsSendResult.RateLimited -> updateSmsState(providerId) {
+                    copy(
+                        isSendingCode = false,
+                        errorMessage = result.message,
+                        statusMessage = null,
+                    )
+                }
+                is CoreProviderSmsSendResult.Failed -> updateSmsState(providerId) {
+                    copy(
+                        isSendingCode = false,
+                        errorMessage = result.message,
+                        statusMessage = null,
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onSmsCaptchaCompleted(providerId: String) {
+        updateSmsState(providerId) { copy(pendingCaptchaUrl = null, pendingCaptchaUdid = null) }
+        sendSmsLoginCode(providerId)
+    }
+
+    override fun dismissSmsCaptcha(providerId: String) {
+        updateSmsState(providerId) {
+            copy(
+                pendingCaptchaUrl = null,
+                pendingCaptchaUdid = null,
+                statusMessage = null,
+            )
+        }
+    }
+
+    override fun submitSmsLoginCode(providerId: String) {
+        val port = nativeLoginPort ?: return feedback("${providerName(providerId)} 暂不支持短信验证码登录")
+        val current = state.value.smsLoginStates[providerId] ?: CoreProviderSmsLoginState(providerId = providerId)
+        val phone = current.phoneNumber.trim()
+        val code = current.code.trim()
+        if (phone.isEmpty()) {
+            updateSmsState(providerId) { copy(errorMessage = "请输入手机号") }
+            return
+        }
+        if (code.isEmpty()) {
+            updateSmsState(providerId) { copy(errorMessage = "请输入验证码") }
+            return
+        }
+        scope.launch {
+            updateSmsState(providerId) {
+                copy(isSubmitting = true, errorMessage = null, statusMessage = "正在登录...")
+            }
+            runCatching {
+                port.loginWithSmsCode(providerId, phone, code)
+                sessionPort.refresh(providerId, refreshUserInfo = true)
+            }.onSuccess { auth ->
+                qrPollJobs.remove(providerId)?.cancel()
+                update {
+                    copy(
+                        smsLoginStates = smsLoginStates - providerId,
+                        qrLoginStates = qrLoginStates - providerId,
+                    )
+                }
+                feedback(loginFeedback(auth))
+                onSessionChanged()
+            }.onFailure { throwable ->
+                updateSmsState(providerId) {
+                    copy(
+                        isSubmitting = false,
+                        errorMessage = throwable.message ?: "验证码登录失败",
+                        statusMessage = null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updateQrState(
+        providerId: String,
+        block: CoreProviderQrLoginState.() -> CoreProviderQrLoginState,
+    ) = update {
+        val current = qrLoginStates[providerId] ?: return@update this
+        copy(qrLoginStates = qrLoginStates + (providerId to current.block()))
+    }
+
+    private fun updateSmsState(
+        providerId: String,
+        block: CoreProviderSmsLoginState.() -> CoreProviderSmsLoginState,
+    ) = update {
+        val current = smsLoginStates[providerId] ?: CoreProviderSmsLoginState(providerId = providerId)
+        copy(smsLoginStates = smsLoginStates + (providerId to current.block()))
     }
 
     private fun loginFeedback(auth: Auth): String =

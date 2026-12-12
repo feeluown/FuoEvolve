@@ -198,6 +198,66 @@ interface ProviderAuthRepository {
         throw UnsupportedOperationException("provider does not support OAuth JSON login: $providerId")
     }
     suspend fun logout(providerId: String): ProviderAuthState
+    suspend fun createQrLogin(providerId: String, channel: ProviderQrLoginChannel): ProviderQrCode {
+        throw UnsupportedOperationException("provider does not support QR login: $providerId")
+    }
+    suspend fun pollQrLogin(providerId: String, qrCode: ProviderQrCode): ProviderQrPollResult {
+        throw UnsupportedOperationException("provider does not support QR login: $providerId")
+    }
+    suspend fun sendSmsLoginCode(providerId: String, phoneNumber: String, countryCode: Int = 86): ProviderSmsSendResult {
+        throw UnsupportedOperationException("provider does not support SMS login: $providerId")
+    }
+    suspend fun loginWithSmsCode(providerId: String, phoneNumber: String, code: String): ProviderAuthState {
+        throw UnsupportedOperationException("provider does not support SMS login: $providerId")
+    }
+}
+
+enum class ProviderQrLoginChannel {
+    WeChat,
+    QQ,
+}
+
+data class ProviderQrCode(
+    val providerId: String,
+    val channel: ProviderQrLoginChannel,
+    val identifier: String,
+    val imageBytes: ByteArray,
+    val mimeType: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ProviderQrCode) return false
+        return providerId == other.providerId &&
+            channel == other.channel &&
+            identifier == other.identifier &&
+            imageBytes.contentEquals(other.imageBytes) &&
+            mimeType == other.mimeType
+    }
+
+    override fun hashCode(): Int {
+        var result = providerId.hashCode()
+        result = 31 * result + channel.hashCode()
+        result = 31 * result + identifier.hashCode()
+        result = 31 * result + imageBytes.contentHashCode()
+        result = 31 * result + mimeType.hashCode()
+        return result
+    }
+}
+
+sealed interface ProviderQrPollResult {
+    data object Pending : ProviderQrPollResult
+    data object Scanned : ProviderQrPollResult
+    data class Authorized(val authState: ProviderAuthState) : ProviderQrPollResult
+    data object Expired : ProviderQrPollResult
+    data object Refused : ProviderQrPollResult
+    data class Failed(val message: String) : ProviderQrPollResult
+}
+
+sealed interface ProviderSmsSendResult {
+    data object Sent : ProviderSmsSendResult
+    data class CaptchaRequired(val securityUrl: String, val udid: String) : ProviderSmsSendResult
+    data class RateLimited(val message: String) : ProviderSmsSendResult
+    data class Failed(val message: String) : ProviderSmsSendResult
 }
 
 data class ProviderDeviceAuthorization(

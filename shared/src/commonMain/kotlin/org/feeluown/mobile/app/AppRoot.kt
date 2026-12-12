@@ -1,6 +1,7 @@
 package org.feeluown.mobile
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,7 +28,10 @@ fun AppRoot(
         themePaletteStyle = appUiState.themePaletteStyle,
         themeColorSpec = appUiState.themeColorSpec,
     ) {
-        windowContentWrapper {
+        CompositionLocalProvider(
+            LocalSmsCaptchaVerificationHandler provides platform.onOpenSmsCaptchaVerification,
+        ) {
+            windowContentWrapper {
             when {
                 !appUiState.isInitialized -> AppInitializationLoadingScreen()
                 !appUiState.onboardingCompleted -> {
@@ -51,6 +55,7 @@ fun AppRoot(
                     appUiState = appUiState,
                     platform = platform,
                 )
+            }
             }
         }
     }

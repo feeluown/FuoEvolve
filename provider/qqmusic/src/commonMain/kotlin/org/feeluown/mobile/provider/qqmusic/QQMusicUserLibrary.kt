@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.feeluown.mobile.ProviderContentSection
+import org.feeluown.mobile.ProviderFailureKind
 import org.feeluown.mobile.ProviderFeature
 import org.feeluown.mobile.ProviderMediaItem
 import org.feeluown.mobile.ProviderMediaItemType
@@ -44,6 +45,7 @@ import kotlin.random.Random
 internal class QQMusicUserLibrary(
     private val http: ProviderHttpClient,
     private val credentials: ProviderCredentialStore,
+    private val sessionManager: QQMusicSessionManager? = null,
 ) {
     suspend fun userName(): String? = runCatching { snapshot().userName }.getOrNull()
 
@@ -417,6 +419,19 @@ internal class QQMusicUserLibrary(
     }
 
     private suspend fun snapshot(): QQMusicUserLibrarySnapshot {
+        sessionManager?.ensureFreshCredentials()
+        return try {
+            snapshotOnce()
+        } catch (failure: Throwable) {
+            if (isAuthExpiredFailure(failure) && sessionManager?.ensureFreshCredentials(force = true) == true) {
+                snapshotOnce()
+            } else {
+                throw failure
+            }
+        }
+    }
+
+    private suspend fun snapshotOnce(): QQMusicUserLibrarySnapshot {
         val accountIds = currentAccountIds()
         if (accountIds.isEmpty()) error("QQ Music account id is unavailable")
 
@@ -427,7 +442,24 @@ internal class QQMusicUserLibrary(
                 .getOrNull()
 
             if (profile != null && profile.isMeaningful()) {
-                if (profile.hasPlaylistPayload || !isLikelyQqNumber(accountId)) {
+                if (profile.hasPlaylistPayload) {
+                    return QQMusicUserLibrarySnapshot(
+                        userName = profile.userName,
+                        playlists = profile.playlists.distinctBy { it.id },
+                    )
+                }
+
+                val rpcCreated = runCatching { rpcCreatedPlaylists(accountId) }
+                    .onFailure { lastFailure = it }
+                    .getOrNull()
+                if (rpcCreated != null && rpcCreated.playlists.isNotEmpty()) {
+                    return QQMusicUserLibrarySnapshot(
+                        userName = profile.userName ?: rpcCreated.userName,
+                        playlists = (profile.playlists + rpcCreated.playlists).distinctBy { it.id },
+                    )
+                }
+
+                if (!isLikelyQqNumber(accountId)) {
                     return QQMusicUserLibrarySnapshot(
                         userName = profile.userName,
                         playlists = profile.playlists.distinctBy { it.id },
@@ -440,6 +472,18 @@ internal class QQMusicUserLibrary(
                 return QQMusicUserLibrarySnapshot(
                     userName = profile.userName ?: fallback?.userName,
                     playlists = (profile.playlists + fallback.orEmptyPlaylists()).distinctBy { it.id },
+                )
+            }
+        }
+
+        for (accountId in accountIds) {
+            val rpcCreated = runCatching { rpcCreatedPlaylists(accountId) }
+                .onFailure { lastFailure = it }
+                .getOrNull()
+            if (rpcCreated != null && (rpcCreated.userName != null || rpcCreated.playlists.isNotEmpty())) {
+                return QQMusicUserLibrarySnapshot(
+                    userName = rpcCreated.userName,
+                    playlists = rpcCreated.playlists.distinctBy { it.id },
                 )
             }
         }
@@ -458,6 +502,33 @@ internal class QQMusicUserLibrary(
         }
 
         throw lastFailure ?: IllegalStateException("QQ Music profile is unavailable")
+    }
+
+    private suspend fun rpcCreatedPlaylists(accountId: String): CreatedPlaylistsResult {
+        val root = rpc(
+            """{"createdPlaylists":{"module":"music.musicasset.PlaylistBaseRead","method":"GetPlaylistByUin","param":{"uin":${jsonString(accountId)}}}}""",
+        )
+        val data = rpcData(root, "createdPlaylists")
+        val rawValues = firstNonEmpty(
+            data.array("v_playlist"),
+            data.array("disslist"),
+            data.array("list"),
+        )
+        return CreatedPlaylistsResult(
+            userName = data.stringOrNull("nickname")
+                ?: data.stringOrNull("nick")
+                ?: data.stringOrNull("hostname"),
+            playlists = rawValues.mapNotNull { value ->
+                playlistFromCreated(value.asObject())
+            },
+        )
+    }
+
+    private fun isAuthExpiredFailure(failure: Throwable): Boolean {
+        val providerFailure = failure.providerFailureOrNull(ID)
+        if (providerFailure?.kind == ProviderFailureKind.LoginExpired) return true
+        val msg = providerFailure?.technicalMessage.orEmpty()
+        return msg.contains("1000") || msg.contains("104400") || msg.contains("104401")
     }
 
     private suspend fun encryptedUin(): String {
@@ -489,8 +560,8 @@ internal class QQMusicUserLibrary(
                     "platform" to "yqq.json",
                     "needNewCode" to "0",
                     "uin" to accountId,
-                    "g_tk_new_20200303" to "0",
-                    "g_tk" to "0",
+                    "g_tk_new_20200303" to qqToken().toString(),
+                    "g_tk" to qqToken().toString(),
                     "cid" to "205360838",
                     "userid" to accountId,
                     "reqfrom" to "1",
@@ -763,7 +834,11 @@ internal class QQMusicUserLibrary(
         val values = qqCookies()
         if (values.isEmpty()) return emptyList()
         val loginType = values["login_type"]?.toIntOrNull()
+        val tmeLoginType = values["loginType"]?.toIntOrNull()
+        val musickey = values["musickey"].orEmpty().ifBlank { values["qqmusic_key"].orEmpty() }
         val isWechat = loginType == WECHAT_LOGIN_TYPE ||
+            tmeLoginType == 1 ||
+            musickey.startsWith("W_X") ||
             !values["wxopenid"].isNullOrBlank() ||
             !values["wxunionid"].isNullOrBlank()
         val keys = if (isWechat) {
@@ -846,16 +921,24 @@ internal class QQMusicUserLibrary(
             ?: values["musicid"]?.takeIf(String::isNotBlank)
             ?: "0"
         val token = qqToken(values)
-        val common = mapOf(
-            "loginUin" to JsonPrimitive(uin),
-            "hostUin" to JsonPrimitive(0),
-            "g_tk" to JsonPrimitive(token),
-            "inCharset" to JsonPrimitive("utf8"),
-            "outCharset" to JsonPrimitive("utf-8"),
-            "notice" to JsonPrimitive(0),
-            "platform" to JsonPrimitive("yqq"),
-            "needNewCode" to JsonPrimitive(0),
-        )
+        val authst = values["musickey"].orEmpty().ifBlank { values["qqmusic_key"].orEmpty() }
+        val tmeLoginType = values["loginType"]?.toIntOrNull()
+            ?: if (authst.startsWith("W_X")) 1 else if (values["login_type"] == "2") 1 else 2
+        val common = buildMap<String, kotlinx.serialization.json.JsonElement> {
+            put("loginUin", JsonPrimitive(uin))
+            put("hostUin", JsonPrimitive(0))
+            put("g_tk", JsonPrimitive(token))
+            put("inCharset", JsonPrimitive("utf8"))
+            put("outCharset", JsonPrimitive("utf-8"))
+            put("notice", JsonPrimitive(0))
+            put("platform", JsonPrimitive("yqq"))
+            put("needNewCode", JsonPrimitive(0))
+            if (uin != "0") put("qq", JsonPrimitive(uin))
+            if (authst.isNotBlank()) {
+                put("authst", JsonPrimitive(authst))
+                put("tmeLoginType", JsonPrimitive(tmeLoginType))
+            }
+        }
         val mergedComm = JsonObject(common + (root.obj("comm") ?: emptyMap()))
         return providerJson.encodeToString(
             JsonObject.serializer(),

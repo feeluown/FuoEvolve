@@ -168,6 +168,93 @@ class ProviderAuthFeatureTest {
         )
     }
 
+    @Test
+    fun qrPollingAndSmsCaptchaFlowUpdateFeatureState() = runTest {
+        val sessionPort = FakeSessionPort()
+        var pollCount = 0
+        var smsSendCount = 0
+        val nativePort = object : ProviderNativeLoginPort<Auth> {
+            override suspend fun createQrCode(
+                providerId: String,
+                channel: CoreProviderQrLoginChannel,
+            ): CoreProviderQrCode = CoreProviderQrCode(
+                providerId = providerId,
+                channel = channel,
+                identifier = "qr-id",
+                imageBytes = byteArrayOf(1, 2, 3),
+                mimeType = "image/jpeg",
+            )
+
+            override suspend fun pollQrCode(
+                providerId: String,
+                qrCode: CoreProviderQrCode,
+            ): CoreProviderQrPollResult {
+                pollCount += 1
+                return when (pollCount) {
+                    1 -> CoreProviderQrPollResult.Scanned
+                    else -> CoreProviderQrPollResult.Authorized(Auth(true))
+                }
+            }
+
+            override suspend fun sendSmsCode(
+                providerId: String,
+                phoneNumber: String,
+                countryCode: Int,
+            ): CoreProviderSmsSendResult {
+                smsSendCount += 1
+                return if (smsSendCount == 1) {
+                    CoreProviderSmsSendResult.CaptchaRequired("https://c.y.qq.com/r/fy6U", "udid-123")
+                } else {
+                    CoreProviderSmsSendResult.Sent
+                }
+            }
+
+            override suspend fun loginWithSmsCode(
+                providerId: String,
+                phoneNumber: String,
+                code: String,
+            ): Auth = Auth(true)
+        }
+
+        val owner = createProviderAuthFeatureOwner(
+            sessionPort = sessionPort,
+            deviceAuthorizationPort = FakeDeviceAuthorizationPort(),
+            deviceCodeAssistant = FakeAssistant(),
+            oauthImportPort = ProviderOAuthImportPort { ProviderOAuthImportResult.Unknown },
+            scope = backgroundScope,
+            providerId = Provider::id,
+            providerName = { "QQ 音乐" },
+            defaultAuth = { Auth(false) },
+            authProviderName = { "QQ 音乐" },
+            authIsLoggedIn = Auth::loggedIn,
+            authUserName = { "Tester" },
+            deviceOAuthProviderId = "ytmusic",
+            nativeLoginPort = nativePort,
+        )
+
+        owner.startQrLogin("qqmusic", CoreProviderQrLoginChannel.WeChat)
+        advanceTimeBy(2_100)
+        assertEquals("已扫码，请在手机上确认登录", owner.state.value.qrLoginStates["qqmusic"]?.statusMessage)
+
+        advanceTimeBy(2_100)
+        assertEquals(null, owner.state.value.qrLoginStates["qqmusic"])
+
+        owner.onSmsPhoneChange("qqmusic", "18600000000")
+        owner.sendSmsLoginCode("qqmusic")
+        runCurrent()
+        assertEquals("https://c.y.qq.com/r/fy6U", owner.state.value.smsLoginStates["qqmusic"]?.pendingCaptchaUrl)
+        assertEquals("udid-123", owner.state.value.smsLoginStates["qqmusic"]?.pendingCaptchaUdid)
+
+        owner.onSmsCaptchaCompleted("qqmusic")
+        runCurrent()
+        assertEquals(true, owner.state.value.smsLoginStates["qqmusic"]?.codeSent)
+
+        owner.onSmsCodeChange("qqmusic", "654321")
+        owner.submitSmsLoginCode("qqmusic")
+        runCurrent()
+        assertEquals(null, owner.state.value.smsLoginStates["qqmusic"])
+    }
+
     private class FakeAssistant : ProviderDeviceCodeAssistantPort {
         var shownCode: String? = null
         override fun showUserCodeNotification(userCode: String) {

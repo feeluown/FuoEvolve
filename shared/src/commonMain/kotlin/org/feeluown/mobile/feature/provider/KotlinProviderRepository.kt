@@ -6,6 +6,8 @@ import org.feeluown.mobile.provider.core.InMemoryProviderCredentialStore
 import org.feeluown.mobile.provider.core.KotlinMusicProvider
 import org.feeluown.mobile.provider.core.ProviderCredentialStore
 import org.feeluown.mobile.provider.core.ProviderDeviceAuthorizationCapability
+import org.feeluown.mobile.provider.core.ProviderQrLoginCapability
+import org.feeluown.mobile.provider.core.ProviderSmsLoginCapability
 import org.feeluown.mobile.provider.core.splitResourceId
 import org.feeluown.mobile.provider.core.network.ProviderHttpClient
 import org.feeluown.mobile.provider.core.network.ProviderPersistentCache
@@ -193,6 +195,38 @@ class KotlinProviderRepository :
         .loginWithOAuthJson(oauthJson, clientId, clientSecret)
 
     override suspend fun logout(providerId: String): ProviderAuthState = requireProvider(providerId).logout()
+
+    override suspend fun createQrLogin(providerId: String, channel: ProviderQrLoginChannel): ProviderQrCode {
+        val capability = requireProvider(providerId) as? ProviderQrLoginCapability
+            ?: throw UnsupportedOperationException("provider does not support QR login: $providerId")
+        return capability.createQrCode(channel)
+    }
+
+    override suspend fun pollQrLogin(providerId: String, qrCode: ProviderQrCode): ProviderQrPollResult {
+        val capability = requireProvider(providerId) as? ProviderQrLoginCapability
+            ?: throw UnsupportedOperationException("provider does not support QR login: $providerId")
+        return capability.pollQrCode(qrCode)
+    }
+
+    override suspend fun sendSmsLoginCode(
+        providerId: String,
+        phoneNumber: String,
+        countryCode: Int,
+    ): ProviderSmsSendResult {
+        val capability = requireProvider(providerId) as? ProviderSmsLoginCapability
+            ?: throw UnsupportedOperationException("provider does not support SMS login: $providerId")
+        return capability.sendSmsAuthCode(phoneNumber, countryCode)
+    }
+
+    override suspend fun loginWithSmsCode(
+        providerId: String,
+        phoneNumber: String,
+        code: String,
+    ): ProviderAuthState {
+        val capability = requireProvider(providerId) as? ProviderSmsLoginCapability
+            ?: throw UnsupportedOperationException("provider does not support SMS login: $providerId")
+        return capability.loginWithSmsCode(phoneNumber, code)
+    }
 
     override suspend fun updateAudioQualityPolicies(wifiPolicy: AudioQualityPolicy, cellularPolicy: AudioQualityPolicy) {
         wifiAudioQualityPolicy = wifiPolicy

@@ -364,6 +364,57 @@ class QQMusicUserLibraryTest {
         http.close()
     }
 
+    @Test
+    fun mineFallsBackToRpcGetPlaylistByUinForWeChat19DigitId() = runTest {
+        val http = ProviderHttpClient(
+            HttpClient(MockEngine) {
+                engine {
+                    addHandler { request ->
+                        when (request.url.encodedPath) {
+                            "/rsc/fcgi-bin/fcg_get_profile_homepage.fcg" -> respond("""{"code":-1}""")
+                            "/cgi-bin/musicu.fcg" -> respond(
+                                """
+                                {
+                                  "createdPlaylists": {
+                                    "code": 0,
+                                    "data": {
+                                      "v_playlist": [
+                                        {"tid": "liked-wx", "dirid": 201, "diss_name": "我喜欢", "song_cnt": 15},
+                                        {"tid": "created-wx", "dirid": 1, "diss_name": "old pop", "song_cnt": 22}
+                                      ]
+                                    }
+                                  }
+                                }
+                                """.trimIndent(),
+                            )
+                            else -> error("Unexpected path: ${request.url.encodedPath}")
+                        }
+                    }
+                }
+            },
+        )
+        val credentials = InMemoryProviderCredentialStore()
+        credentials.write(
+            "qqmusic",
+            ProviderCredentials(
+                cookies = mapOf(
+                    "musicid" to "1152921504931223608",
+                    "str_musicid" to "1152921504931223608",
+                    "musickey" to "W_X_TEST",
+                    "qqmusic_key" to "W_X_TEST",
+                    "loginType" to "1",
+                ),
+            ),
+        )
+        val library = QQMusicUserLibrary(http, credentials)
+        val section = library.loadPlaylists(mineFeature(), 0, 20)
+
+        assertEquals(listOf("我喜欢", "old pop"), section.playlists.map { it.title })
+        assertEquals("playlist:qqmusic:liked-wx", section.playlists[0].id)
+        assertEquals("playlist:qqmusic:created-wx", section.playlists[1].id)
+        http.close()
+    }
+
     private fun mineFeature() = ProviderFeature(
         id = "qqmusic_user_playlists",
         providerId = "qqmusic",

@@ -545,7 +545,7 @@ private fun OnboardingProviderLoginControls(
     val uriHandler = LocalUriHandler.current
     val busy = authController.isBusy(provider.providerId)
     val operationInteractive = enabled && !busy
-    val modes = provider.supportedLoginModes.toList().ifEmpty { listOf(ProviderLoginMode.Cookie) }
+    val modes = preferredLoginModes(provider.supportedLoginModes.toList().ifEmpty { listOf(ProviderLoginMode.Cookie) })
     var selectedMode by rememberSaveable(provider.providerId) { mutableStateOf(modes.first()) }
     val header = authController.headerInput(provider.providerId)
     val oauth = authController.oauthInput(provider.providerId)
@@ -566,6 +566,24 @@ private fun OnboardingProviderLoginControls(
             }
         }
         when (selectedMode) {
+            ProviderLoginMode.QrCode -> ProviderQrLoginPanel(
+                provider = provider,
+                qrState = authState.qrLoginStates[provider.providerId],
+                authBusy = !operationInteractive,
+                onStartQrLogin = { channel -> authController.startQrLogin(provider.providerId, channel) },
+                onCancelQrLogin = { authController.cancelQrLogin(provider.providerId) },
+            )
+            ProviderLoginMode.Sms -> ProviderSmsLoginPanel(
+                provider = provider,
+                smsState = authState.smsLoginStates[provider.providerId],
+                authBusy = !operationInteractive,
+                onPhoneChange = { authController.onSmsPhoneChange(provider.providerId, it) },
+                onCodeChange = { authController.onSmsCodeChange(provider.providerId, it) },
+                onSendCode = { authController.sendSmsLoginCode(provider.providerId) },
+                onSubmitCode = { authController.submitSmsLoginCode(provider.providerId) },
+                onCaptchaCompleted = { authController.onSmsCaptchaCompleted(provider.providerId) },
+                onDismissCaptcha = { authController.dismissSmsCaptcha(provider.providerId) },
+            )
             ProviderLoginMode.WebView -> Button(
                 onClick = { onOpenProviderWebLogin(provider) },
                 enabled = provider.loginConfig != null && operationInteractive,
@@ -735,4 +753,6 @@ private fun onboardingLoginModeLabel(mode: ProviderLoginMode): String = when (mo
     ProviderLoginMode.Cookie -> "Cookie"
     ProviderLoginMode.Headers -> "Headers"
     ProviderLoginMode.OAuth -> "OAuth"
+    ProviderLoginMode.QrCode -> "扫码"
+    ProviderLoginMode.Sms -> "验证码"
 }

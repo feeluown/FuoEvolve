@@ -21,11 +21,10 @@ internal object QQMusicProviderDefinition {
     val info = ProviderInfo(
         providerId = ID,
         providerName = NAME,
-        loginConfig = org.feeluown.mobile.ProviderLoginConfig(
-            "https://y.qq.com",
-            listOf(listOf("qqmusic_key", "wxuin", "qm_keyst"), listOf("qqmusic_key", "uin", "qm_keyst")),
+        supportedLoginModes = linkedSetOf(
+            org.feeluown.mobile.ProviderLoginMode.Sms,
+            org.feeluown.mobile.ProviderLoginMode.QrCode,
         ),
-        supportedLoginModes = setOf(org.feeluown.mobile.ProviderLoginMode.WebView),
     )
 
     val capabilities = ProviderCapabilities(
