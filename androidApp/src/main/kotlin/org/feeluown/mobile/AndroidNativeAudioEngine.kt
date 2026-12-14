@@ -358,6 +358,10 @@ class AndroidNativeAudioEngine(
         FuoPlaybackService.setStopAfterCurrentTrack(context, enabled)
     }
 
+    override fun setSingleTrackRepeatEnabled(enabled: Boolean) {
+        FuoPlaybackService.setSingleTrackRepeatEnabled(enabled)
+    }
+
     internal fun republishRestoredState() {
         val session = restoredSession ?: return
         if (!startupState.canRepublishRestoredState()) return
