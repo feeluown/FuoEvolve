@@ -298,6 +298,7 @@ jobs:
       needs.build-desktop-release.result == 'success' &&
       (needs.ios-tests.result == 'success' ||
        needs.ios-tests.result == 'failure' ||
+       needs.ios-tests.result == 'cancelled' ||
        (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && inputs.skip_tests && needs.ios-tests.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15

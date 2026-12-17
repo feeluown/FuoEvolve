@@ -15,7 +15,7 @@ permissions:
 jobs:
   test:
     name: Run iOS and shared tests
-    runs-on: macos-26
+    runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 30
 
@@ -31,6 +31,15 @@ jobs:
           if ! git show-ref --verify --quiet refs/heads/master; then
             git branch master origin/master
           fi
+
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          xcode_app="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -t. -k1,1 -k2,2n -k3,3n | tail -n 1 || true)"
+          if [[ -n "$xcode_app" ]]; then
+            sudo xcode-select -s "${xcode_app}/Contents/Developer"
+          fi
+          xcodebuild -version
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
