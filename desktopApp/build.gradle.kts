@@ -424,6 +424,7 @@ dependencies {
     implementation(compose.desktop.currentOs)
     implementation(libs.compose.material3.expressive)
     implementation(libs.compose.material.icons.extended)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.core)
 
     implementation(libs.nucleus.application)

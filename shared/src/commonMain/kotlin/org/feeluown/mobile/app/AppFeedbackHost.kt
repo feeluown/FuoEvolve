@@ -6,23 +6,25 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 
-private data class SnackbarFeedbackEvent(
+internal data class SnackbarFeedbackEvent(
     val message: String,
     val dismiss: () -> Unit,
 )
 
-private fun Flow<String?>.toSnackbarFeedbackEvents(
+internal fun Flow<String?>.toSnackbarFeedbackEvents(
     lifecycle: Lifecycle,
     dismissFeedback: (String) -> Unit,
 ): Flow<SnackbarFeedbackEvent> = mapNotNull { message ->
@@ -44,6 +46,7 @@ internal fun AppFeedbackHost(
 ) {
     val snackbar = remember { SnackbarHostState() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleState by lifecycle.currentStateAsState()
     val playback = uiGraph.playback
     val snackbarFeedbackEvents = remember(appViewModel, uiGraph, lifecycle) {
         merge(
@@ -90,14 +93,16 @@ internal fun AppFeedbackHost(
         }
     }
 
-    SnackbarHost(
-        hostState = snackbar,
-        modifier = modifier,
-    ) { data ->
-        Snackbar(
-            snackbarData = data,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        )
+    if (lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = modifier,
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }

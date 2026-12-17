@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -129,6 +131,7 @@ fun main(args: Array<String>) {
         val appIcon = painterResource("ic_launcher.png")
         val trayPlaybackState by trayPlaybackController.state.collectAsState()
         var windowVisible by remember { mutableStateOf(true) }
+        val windowVisibilityController = remember { DesktopWindowVisibilityController(initialVisible = true) }
         var activationRequest by remember { mutableStateOf(0L) }
         val trayAvailable = remember(smokeMode, playbackSmokeFile) {
             !smokeMode && playbackSmokeFile == null && nucleusTrayCanRestoreWindow().also { available ->
@@ -141,8 +144,12 @@ fun main(args: Array<String>) {
             }
         }
         val requestExit = { exitApplication() }
+        val setWindowVisible: (Boolean) -> Unit = { visible ->
+            windowVisibilityController.setVisible(visible)
+            windowVisible = visible
+        }
         val showWindow = {
-            windowVisible = true
+            setWindowVisible(true)
             activationRequest += 1L
         }
         val appExternalInputs = remember(activation, trayPlaybackController) {
@@ -234,7 +241,7 @@ fun main(args: Array<String>) {
                 ) {
                     uiScope.launch {
                         if (windowVisible) {
-                            windowVisible = false
+                            setWindowVisible(false)
                         } else {
                             showWindow()
                         }
@@ -252,7 +259,7 @@ fun main(args: Array<String>) {
         DecoratedWindow(
             onCloseRequest = {
                 if (trayAvailable) {
-                    windowVisible = false
+                    setWindowVisible(false)
                 }
             },
             visible = windowVisible,
@@ -346,16 +353,32 @@ fun main(args: Array<String>) {
             val fullscreenHandler = remember(nucleusWindow) {
                 { fullscreen: Boolean -> nucleusWindow.setFullscreen(fullscreen) }
             }
-            ProvideDesktopVideoFullscreenHandler(fullscreenHandler) {
-                DesktopAppHost(
-                    nativeMpvApi = mpvNativeApi,
-                    audioCaptureApi = audioCaptureApi,
-                    externalInputs = appExternalInputs,
-                    openGlRenderContextParameters = openGlRenderContextParameters,
-                    windowContentWrapper = { content ->
-                        FuoDesktopWindowContent(content)
-                    },
+            val parentLifecycle = LocalLifecycleOwner.current.lifecycle
+            val windowLifecycleOwner = remember(parentLifecycle, windowVisibilityController) {
+                DesktopWindowLifecycleOwner(
+                    parentLifecycle = parentLifecycle,
+                    initialVisible = windowVisibilityController.visible,
                 )
+            }
+            DisposableEffect(windowLifecycleOwner, windowVisibilityController) {
+                val binding = windowVisibilityController.addListener(windowLifecycleOwner::setWindowVisible)
+                onDispose {
+                    binding.close()
+                    windowLifecycleOwner.dispose()
+                }
+            }
+            CompositionLocalProvider(LocalLifecycleOwner provides windowLifecycleOwner) {
+                ProvideDesktopVideoFullscreenHandler(fullscreenHandler) {
+                    DesktopAppHost(
+                        nativeMpvApi = mpvNativeApi,
+                        audioCaptureApi = audioCaptureApi,
+                        externalInputs = appExternalInputs,
+                        openGlRenderContextParameters = openGlRenderContextParameters,
+                        windowContentWrapper = { content ->
+                            FuoDesktopWindowContent(content)
+                        },
+                    )
+                }
             }
         }
     }
