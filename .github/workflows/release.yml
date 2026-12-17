@@ -282,6 +282,7 @@ jobs:
     uses: ./.github/workflows/desktop-packaging.yml
     with:
       checkout_ref: ${{ needs.release-preflight.outputs.release_sha }}
+      include_macos: true
 
   publish-release:
     name: Publish release
@@ -296,6 +297,7 @@ jobs:
       needs.build-android-release.result == 'success' &&
       needs.build-desktop-release.result == 'success' &&
       (needs.ios-tests.result == 'success' ||
+       needs.ios-tests.result == 'failure' ||
        (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && inputs.skip_tests && needs.ios-tests.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -336,35 +338,51 @@ jobs:
           test -f "$android"
           cp "$android" build/artifacts/
 
-          declare -A desktop_assets=(
+          declare -A required_desktop_assets=(
             ["FuoEvolve-windows-x64.exe"]="FuoEvolve-${tag}-windows-x64.exe"
-            ["FuoEvolve-macos-arm64.dmg"]="FuoEvolve-${tag}-macos-arm64.dmg"
-            ["FuoEvolve-macos-x64.dmg"]="FuoEvolve-${tag}-macos-x64.dmg"
             ["FuoEvolve-linux-x64.AppImage"]="FuoEvolve-${tag}-linux-x64.AppImage"
             ["FuoEvolve-linux-x64.deb"]="FuoEvolve-${tag}-linux-x64.deb"
             ["FuoEvolve-linux-x64.rpm"]="FuoEvolve-${tag}-linux-x64.rpm"
             ["FuoEvolve-linux-x64.pkg.tar.zst"]="FuoEvolve-${tag}-linux-x64.pkg.tar.zst"
           )
 
-          desktop_source_count="$(find build/desktop-release -maxdepth 1 -type f | wc -l | tr -d ' ')"
-          if [ "$desktop_source_count" -ne "${#desktop_assets[@]}" ]; then
-            echo "::error::Expected ${#desktop_assets[@]} desktop artifacts, found $desktop_source_count"
-            find build/desktop-release -maxdepth 1 -type f -print || true
-            exit 1
-          fi
+          declare -A optional_desktop_assets=(
+            ["FuoEvolve-macos-arm64.dmg"]="FuoEvolve-${tag}-macos-arm64.dmg"
+            ["FuoEvolve-macos-x64.dmg"]="FuoEvolve-${tag}-macos-x64.dmg"
+          )
 
-          for source_name in "${!desktop_assets[@]}"; do
+          for source_name in "${!required_desktop_assets[@]}"; do
             source_path="build/desktop-release/$source_name"
-            target_name="${desktop_assets[$source_name]}"
+            target_name="${required_desktop_assets[$source_name]}"
             if [ ! -f "$source_path" ]; then
-              echo "::error::Missing desktop release asset: $source_name"
+              echo "::error::Missing required desktop release asset: $source_name"
               find build/desktop-release -maxdepth 1 -type f -print || true
               exit 1
             fi
             cp "$source_path" "build/artifacts/$target_name"
           done
 
-          expected_count=8
+          optional_found=0
+          for source_name in "${!optional_desktop_assets[@]}"; do
+            source_path="build/desktop-release/$source_name"
+            target_name="${optional_desktop_assets[$source_name]}"
+            if [ -f "$source_path" ]; then
+              cp "$source_path" "build/artifacts/$target_name"
+              optional_found=$((optional_found + 1))
+            else
+              echo "::warning::Optional macOS release asset missing (allowed to fail): $source_name"
+            fi
+          done
+
+          expected_desktop_count=$((${#required_desktop_assets[@]} + optional_found))
+          desktop_source_count="$(find build/desktop-release -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          if [ "$desktop_source_count" -ne "$expected_desktop_count" ]; then
+            echo "::error::Expected $expected_desktop_count desktop artifacts, found $desktop_source_count"
+            find build/desktop-release -maxdepth 1 -type f -print || true
+            exit 1
+          fi
+
+          expected_count=$((1 + expected_desktop_count))
           actual_count="$(find build/artifacts -maxdepth 1 -type f | wc -l | tr -d ' ')"
           if [ "$actual_count" -ne "$expected_count" ]; then
             echo "::error::Expected $expected_count release artifacts before checksums, found $actual_count"

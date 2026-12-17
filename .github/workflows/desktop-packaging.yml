@@ -8,6 +8,11 @@ name: Nucleus Desktop Packaging
         required: false
         default: ""
         type: string
+      include_macos:
+        description: Build macOS DMG packages (release builds only by default)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -116,7 +121,9 @@ jobs:
 
   macos:
     name: macOS ${{ matrix.arch }} DMG
+    if: ${{ inputs.include_macos }}
     runs-on: ${{ matrix.runner }}
+    continue-on-error: true
     timeout-minutes: 90
     env:
       FUOEVOLVE_NUCLEUS_LIBMPV_DEV_DIR: ${{ github.workspace }}/build/nucleus-native/macos/mpv

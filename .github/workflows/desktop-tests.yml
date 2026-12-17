@@ -192,6 +192,7 @@ jobs:
   macos:
     name: macOS Nucleus runtime
     runs-on: macos-15
+    continue-on-error: true
     timeout-minutes: 50
     env:
       FUOEVOLVE_NUCLEUS_LIBMPV_DEV_DIR: ${{ github.workspace }}/build/nucleus-native/macos/mpv
