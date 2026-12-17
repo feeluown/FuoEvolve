@@ -19,6 +19,8 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
     private var interruptionObserver: NSObjectProtocol?
     private var periodicTimeObserver: Any?
     private var pauseOnOtherAppPlayback = true
+    private var remoteCommandHandler: IosRemoteCommandHandler?
+    private var canChangePlaybackMode = true
 
     override init() {
         super.init()
@@ -85,6 +87,34 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
     func setPauseOnOtherAppPlayback(enabled: Bool) {
         pauseOnOtherAppPlayback = enabled
         configureAudioSession()
+    }
+
+    func setRemoteCommandHandler(handler: IosRemoteCommandHandler?) {
+        remoteCommandHandler = handler
+    }
+
+    func updateSystemMediaState(
+        canGoNext: Bool,
+        canGoPrevious: Bool,
+        repeatMode: String,
+        shuffleEnabled: Bool,
+        canChangePlaybackMode: Bool
+    ) {
+        let apply = {
+            self.canChangePlaybackMode = canChangePlaybackMode
+            let center = MPRemoteCommandCenter.shared()
+            center.nextTrackCommand.isEnabled = canGoNext
+            center.previousTrackCommand.isEnabled = canGoPrevious
+            center.changeRepeatModeCommand.isEnabled = canChangePlaybackMode
+            center.changeRepeatModeCommand.currentRepeatType = self.mpRepeatType(from: repeatMode)
+            center.changeShuffleModeCommand.isEnabled = canChangePlaybackMode
+            center.changeShuffleModeCommand.currentShuffleType = shuffleEnabled ? .items : .off
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
+        }
     }
 
     func pause() {
@@ -229,12 +259,52 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
 
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
+        center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak self] _ in
-            self?.resume()
+            guard let self else { return .commandFailed }
+            if let handler = self.remoteCommandHandler {
+                handler.play()
+            } else {
+                self.resume()
+            }
             return .success
         }
+        center.pauseCommand.isEnabled = true
         center.pauseCommand.addTarget { [weak self] _ in
-            self?.pause()
+            guard let self else { return .commandFailed }
+            if let handler = self.remoteCommandHandler {
+                handler.pause()
+            } else {
+                self.pause()
+            }
+            return .success
+        }
+        center.togglePlayPauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self, let handler = self.remoteCommandHandler else { return .commandFailed }
+            handler.toggle()
+            return .success
+        }
+        center.stopCommand.isEnabled = true
+        center.stopCommand.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            if let handler = self.remoteCommandHandler {
+                handler.stop()
+            } else {
+                self.stop()
+            }
+            return .success
+        }
+        center.nextTrackCommand.isEnabled = false
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self, let handler = self.remoteCommandHandler else { return .commandFailed }
+            handler.next()
+            return .success
+        }
+        center.previousTrackCommand.isEnabled = false
+        center.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self, let handler = self.remoteCommandHandler else { return .commandFailed }
+            handler.previous()
             return .success
         }
         center.changePlaybackPositionCommand.isEnabled = true
@@ -246,8 +316,74 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
             else {
                 return .commandFailed
             }
-            self.seekTo(positionMs: Int64((event.positionTime * 1000).rounded()))
+            let targetMs = Int64((event.positionTime * 1000).rounded())
+            if let handler = self.remoteCommandHandler {
+                handler.seekTo(positionMs: targetMs)
+            } else {
+                self.seekTo(positionMs: targetMs)
+            }
             return .success
+        }
+        center.changeRepeatModeCommand.isEnabled = canChangePlaybackMode
+        center.changeRepeatModeCommand.currentRepeatType = .all
+        center.changeRepeatModeCommand.addTarget { [weak self] event in
+            guard
+                let self,
+                self.canChangePlaybackMode,
+                let handler = self.remoteCommandHandler,
+                let event = event as? MPChangeRepeatModeCommandEvent
+            else {
+                return .commandFailed
+            }
+            let mode: String
+            switch event.repeatType {
+            case .off:
+                mode = "OFF"
+            case .one:
+                mode = "SINGLE"
+            case .all:
+                mode = "QUEUE"
+            @unknown default:
+                return .commandFailed
+            }
+            handler.setRepeatMode(mode: mode)
+            return .success
+        }
+        center.changeShuffleModeCommand.isEnabled = canChangePlaybackMode
+        center.changeShuffleModeCommand.currentShuffleType = .off
+        center.changeShuffleModeCommand.addTarget { [weak self] event in
+            guard
+                let self,
+                self.canChangePlaybackMode,
+                let handler = self.remoteCommandHandler,
+                let event = event as? MPChangeShuffleModeCommandEvent
+            else {
+                return .commandFailed
+            }
+            let enabled: Bool
+            switch event.shuffleType {
+            case .off:
+                enabled = false
+            case .items, .collections:
+                enabled = true
+            @unknown default:
+                return .commandFailed
+            }
+            handler.setShuffleEnabled(enabled: enabled)
+            return .success
+        }
+    }
+
+    private func mpRepeatType(from mode: String) -> MPRepeatType {
+        switch mode {
+        case "OFF":
+            return .off
+        case "SINGLE":
+            return .one
+        case "QUEUE":
+            return .all
+        default:
+            return .all
         }
     }
 

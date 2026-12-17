@@ -7,7 +7,9 @@ import kotlin.test.assertTrue
 class DesktopMpvFfmDowncallsTest {
     @Test
     fun `registry keeps every desktop bridge symbol unique`() {
-        val downcalls = DesktopMpvFfmDowncalls.all + DesktopAudioCaptureFfmDowncalls.all
+        val downcalls = DesktopMpvFfmDowncalls.all +
+            DesktopAudioCaptureFfmDowncalls.all +
+            DesktopSystemMediaFfmDowncalls.all
         val symbols = downcalls.map(DesktopMpvFfmDowncall::symbol)
 
         assertTrue(downcalls.isNotEmpty(), "FFM bridge registry must not be empty")
@@ -26,6 +28,19 @@ class DesktopMpvFfmDowncallsTest {
                 ),
             ),
             "Native Image registry must cover every audio capture downcall",
+        )
+        assertTrue(
+            DesktopSystemMediaFfmDowncalls.all.map(DesktopMpvFfmDowncall::symbol).containsAll(
+                listOf(
+                    "fuo_media_create",
+                    "fuo_media_update_state",
+                    "fuo_media_update_metadata",
+                    "fuo_media_clear_metadata",
+                    "fuo_media_wait_event",
+                    "fuo_media_destroy",
+                ),
+            ),
+            "Native Image registry must cover every system media downcall",
         )
     }
 

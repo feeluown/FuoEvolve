@@ -87,11 +87,22 @@ jobs:
         run: |
           if [ -n "$GRADLE_ENCRYPTION_KEY" ]; then
             echo "Using Gradle configuration cache."
-            ./gradlew --configuration-cache :androidApp:assembleRelease
+            gradle_flag="--configuration-cache"
           else
             echo "::warning::GRADLE_ENCRYPTION_KEY is not configured; configuration cache persistence is disabled."
-            ./gradlew --no-configuration-cache :androidApp:assembleRelease
+            gradle_flag="--no-configuration-cache"
           fi
+          for attempt in 1 2 3; do
+            if ./gradlew "$gradle_flag" :androidApp:assembleRelease; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((attempt * 15))
+            echo "::warning::Gradle assembleRelease failed on attempt ${attempt}; retrying in ${delay}s..."
+            sleep "$delay"
+          done
 
       - name: Prepare signed Canary APK artifact
         id: artifact

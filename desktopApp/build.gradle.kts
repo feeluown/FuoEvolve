@@ -136,6 +136,13 @@ val audioCaptureLibraryName = when {
 }
 val audioCaptureProjectDir = layout.projectDirectory.dir("native/audio-capture")
 val audioCaptureLibrary = audioCaptureProjectDir.file("target/release/$audioCaptureLibraryName")
+val systemMediaLibraryName = when {
+    isWindowsHost -> "fuoevolve_system_media.dll"
+    isMacHost -> "libfuoevolve_system_media.dylib"
+    else -> "libfuoevolve_system_media.so"
+}
+val systemMediaProjectDir = layout.projectDirectory.dir("native/system-media")
+val systemMediaLibrary = systemMediaProjectDir.file("target/release/$systemMediaLibraryName")
 val nucleusAppResources = layout.buildDirectory.dir("nucleus-app-resources")
 val stagedNativeResourceRoot = "$packageResourceOs/native"
 
@@ -189,6 +196,19 @@ val buildNucleusAudioCaptureLibrary by tasks.registering(Exec::class) {
         audioCaptureProjectDir.dir("src"),
     )
     outputs.file(audioCaptureLibrary)
+    commandLine("cargo", "build", "--release")
+}
+
+val buildNucleusSystemMediaLibrary by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Build the native system media control library (MPRIS/SMTC/Now Playing) for desktop."
+    workingDir(systemMediaProjectDir)
+    inputs.files(
+        systemMediaProjectDir.file("Cargo.toml"),
+        systemMediaProjectDir.file("Cargo.lock"),
+        systemMediaProjectDir.dir("src"),
+    )
+    outputs.file(systemMediaLibrary)
     commandLine("cargo", "build", "--release")
 }
 
@@ -298,7 +318,12 @@ val prepareNucleusPortableLinuxRuntime by tasks.registering(Exec::class) {
 val prepareNucleusAppResources by tasks.registering(Sync::class) {
     group = "distribution"
     description = "Stage native resources required by the Nucleus desktop runtime."
-    dependsOn(buildNucleusAudioFingerprintHelper, buildNucleusAudioCaptureLibrary, buildNucleusMpvBridge)
+    dependsOn(
+        buildNucleusAudioFingerprintHelper,
+        buildNucleusAudioCaptureLibrary,
+        buildNucleusSystemMediaLibrary,
+        buildNucleusMpvBridge,
+    )
     if (isLinuxHost) dependsOn(prepareNucleusPortableLinuxRuntime)
 
     from(audioFingerprintExecutable) {
@@ -309,6 +334,12 @@ val prepareNucleusAppResources by tasks.registering(Sync::class) {
     }
     from(mpvBridgeOutput) {
         into("$stagedNativeResourceRoot/lib")
+        if (!isWindowsHost) {
+            filePermissions { unix("755") }
+        }
+    }
+    from(systemMediaLibrary) {
+        into("$stagedNativeResourceRoot/media")
         if (!isWindowsHost) {
             filePermissions { unix("755") }
         }
@@ -347,6 +378,7 @@ val prepareNucleusAppResources by tasks.registering(Sync::class) {
         val stagedHelper = platformRoot.resolve("helpers/$audioFingerprintExecutableName")
         val stagedMpvBridge = platformRoot.resolve("lib/$mpvBridgeLibraryName")
         val stagedAudioCapture = platformRoot.resolve("audio/$audioCaptureLibraryName")
+        val stagedSystemMedia = platformRoot.resolve("media/$systemMediaLibraryName")
         if (!stagedHelper.isFile) {
             throw GradleException("Nucleus audio fingerprint helper was not staged: ${stagedHelper.absolutePath}")
         }
@@ -364,6 +396,9 @@ val prepareNucleusAppResources by tasks.registering(Sync::class) {
         }
         if (!stagedAudioCapture.isFile) {
             throw GradleException("Nucleus system audio capture library was not staged: ${stagedAudioCapture.absolutePath}")
+        }
+        if (!stagedSystemMedia.isFile) {
+            throw GradleException("Nucleus system media library was not staged: ${stagedSystemMedia.absolutePath}")
         }
         if (isWindowsHost || isMacHost || (isLinuxHost && bundleLinuxRuntime.get())) {
             val runtimeNames = platformRoot.resolve("lib").listFiles().orEmpty().map(File::getName)
@@ -393,7 +428,6 @@ dependencies {
 
     implementation(libs.nucleus.application)
     implementation(libs.nucleus.graalvm.runtime)
-    implementation(libs.nucleus.media.control)
     implementation(libs.nucleus.notification.common)
     implementation(libs.nucleus.taskbar.progress.tao)
     implementation(libs.nucleus.launcher.windows)

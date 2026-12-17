@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -51,6 +52,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArraySet
 
 @OptIn(UnstableApi::class)
 class FuoPlaybackService : MediaSessionService() {
@@ -59,6 +61,7 @@ class FuoPlaybackService : MediaSessionService() {
     private var headphoneDisconnectMonitor: AndroidHeadphoneDisconnectMonitor? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var settingsJob: Job? = null
+    private var playbackModeJob: Job? = null
     private var loadJob: Job? = null
     private var preloadJob: Job? = null
     private val pendingLock = Any()
@@ -261,7 +264,7 @@ class FuoPlaybackService : MediaSessionService() {
                 }
             }
         }
-        val sessionPlayer = QueueCommandPlayer(exoPlayer)
+        val sessionPlayer = QueueCommandPlayer(exoPlayer, mutablePlaybackModeState.value)
         mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(
@@ -271,10 +274,17 @@ class FuoPlaybackService : MediaSessionService() {
                     val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                         .buildUpon()
                         .add(COLOR_OS_TRANSLATION_COMMAND)
+                        .add(TOGGLE_REPEAT_COMMAND)
+                        .add(TOGGLE_SHUFFLE_COMMAND)
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(sessionCommands)
-                        .setAvailablePlayerCommands(sessionPlayer.getAvailableCommands())
+                        .setAvailablePlayerCommands(
+                            queuePlayerCommands(
+                                sessionPlayer.getAvailableCommands(),
+                                canChangePlaybackMode = true,
+                            ),
+                        )
                         .build()
                 }
 
@@ -284,12 +294,28 @@ class FuoPlaybackService : MediaSessionService() {
                     customCommand: SessionCommand,
                     args: Bundle,
                 ): ListenableFuture<SessionResult> {
-                    if (customCommand.customAction == COLOR_OS_TOGGLE_TRANSLATION_ACTION) {
-                        // Bridge/SystemUI owns the visual translation toggle. The player only needs
-                        // to keep this public action present in the platform PlaybackState.
-                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    return when (customCommand.customAction) {
+                        COLOR_OS_TOGGLE_TRANSLATION_ACTION -> {
+                            // Bridge/SystemUI owns the visual translation toggle. The player only needs
+                            // to keep this public action present in the platform PlaybackState.
+                            Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        ACTION_SESSION_TOGGLE_REPEAT -> {
+                            val modeState = mutablePlaybackModeState.value
+                            if (modeState.canChangePlaybackMode) {
+                                transportControls?.setRepeatMode(nextRepeatMode(modeState.repeatMode))
+                            }
+                            Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        ACTION_SESSION_TOGGLE_SHUFFLE -> {
+                            val modeState = mutablePlaybackModeState.value
+                            if (modeState.canChangePlaybackMode) {
+                                transportControls?.setShuffleEnabled(!modeState.shuffleEnabled)
+                            }
+                            Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        else -> super.onCustomCommand(session, controller, customCommand, args)
                     }
-                    return super.onCustomCommand(session, controller, customCommand, args)
                 }
 
                 override fun onMediaButtonEvent(
@@ -300,8 +326,20 @@ class FuoPlaybackService : MediaSessionService() {
                     return handleMediaButtonEvent(intent)
                 }
             })
-            .setMediaButtonPreferences(mediaButtonPreferences(colorOsTranslationAvailable))
+            .setMediaButtonPreferences(
+                mediaButtonPreferences(colorOsTranslationAvailable, mutablePlaybackModeState.value),
+            )
             .build()
+        playbackModeJob = serviceScope.launch {
+            mutablePlaybackModeState.collect { modeState ->
+                withContext(Dispatchers.Main.immediate) {
+                    sessionPlayer.updatePlaybackMode(modeState)
+                    mediaSession?.setMediaButtonPreferences(
+                        mediaButtonPreferences(colorOsTranslationAvailable, modeState),
+                    )
+                }
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -395,7 +433,9 @@ class FuoPlaybackService : MediaSessionService() {
     private fun updateColorOsTranslationAvailability(available: Boolean) {
         if (colorOsTranslationAvailable == available) return
         colorOsTranslationAvailable = available
-        mediaSession?.setMediaButtonPreferences(mediaButtonPreferences(available))
+        mediaSession?.setMediaButtonPreferences(
+            mediaButtonPreferences(available, mutablePlaybackModeState.value),
+        )
     }
 
     override fun onDestroy() {
@@ -403,6 +443,8 @@ class FuoPlaybackService : MediaSessionService() {
         headphoneDisconnectMonitor = null
         settingsJob?.cancel()
         settingsJob = null
+        playbackModeJob?.cancel()
+        playbackModeJob = null
         loadJob?.cancel()
         preloadJob?.cancel()
         synchronized(pendingLock) {
@@ -972,13 +1014,76 @@ class FuoPlaybackService : MediaSessionService() {
     }
 
     @OptIn(UnstableApi::class)
-    private class QueueCommandPlayer(player: Player) : ForwardingPlayer(player) {
+    private class QueueCommandPlayer(
+        player: Player,
+        initialMode: PlaybackModeSnapshot,
+    ) : ForwardingPlayer(player) {
+        private val registeredListeners = CopyOnWriteArraySet<Player.Listener>()
+        private var sessionRepeatMode: Int = initialMode.repeatMode.toMedia3RepeatMode()
+        private var sessionShuffleModeEnabled: Boolean = initialMode.shuffleEnabled
+        private var sessionCanChangePlaybackMode: Boolean = initialMode.canChangePlaybackMode
+
+        override fun addListener(listener: Player.Listener) {
+            registeredListeners.add(listener)
+            super.addListener(listener)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            registeredListeners.remove(listener)
+            super.removeListener(listener)
+        }
+
         override fun getAvailableCommands(): Player.Commands {
-            return queuePlayerCommands(super.getAvailableCommands())
+            return queuePlayerCommands(super.getAvailableCommands(), sessionCanChangePlaybackMode)
         }
 
         override fun isCommandAvailable(command: Int): Boolean {
+            if (command == Player.COMMAND_SET_REPEAT_MODE || command == Player.COMMAND_SET_SHUFFLE_MODE) {
+                return sessionCanChangePlaybackMode
+            }
             return command in forcedPlayerCommands || super.isCommandAvailable(command)
+        }
+
+        override fun getRepeatMode(): Int = sessionRepeatMode
+
+        override fun setRepeatMode(repeatMode: Int) {
+            if (!sessionCanChangePlaybackMode) return
+            repeatMode.toFuoRepeatMode()?.let { transportControls?.setRepeatMode(it) }
+        }
+
+        override fun getShuffleModeEnabled(): Boolean = sessionShuffleModeEnabled
+
+        override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+            if (!sessionCanChangePlaybackMode) return
+            transportControls?.setShuffleEnabled(shuffleModeEnabled)
+        }
+
+        fun updatePlaybackMode(snapshot: PlaybackModeSnapshot) {
+            val newRepeatMode = snapshot.repeatMode.toMedia3RepeatMode()
+            val newShuffle = snapshot.shuffleEnabled
+            val newCanChange = snapshot.canChangePlaybackMode
+            val repeatChanged = sessionRepeatMode != newRepeatMode
+            val shuffleChanged = sessionShuffleModeEnabled != newShuffle
+            val commandsChanged = sessionCanChangePlaybackMode != newCanChange
+            if (!repeatChanged && !shuffleChanged && !commandsChanged) return
+
+            sessionRepeatMode = newRepeatMode
+            sessionShuffleModeEnabled = newShuffle
+            sessionCanChangePlaybackMode = newCanChange
+
+            val flagBuilder = FlagSet.Builder()
+            if (repeatChanged) flagBuilder.add(Player.EVENT_REPEAT_MODE_CHANGED)
+            if (shuffleChanged) flagBuilder.add(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
+            if (commandsChanged) flagBuilder.add(Player.EVENT_AVAILABLE_COMMANDS_CHANGED)
+            val events = Player.Events(flagBuilder.build())
+            val availableCommands = if (commandsChanged) getAvailableCommands() else null
+
+            registeredListeners.forEach { listener ->
+                if (repeatChanged) listener.onRepeatModeChanged(newRepeatMode)
+                if (shuffleChanged) listener.onShuffleModeEnabledChanged(newShuffle)
+                if (availableCommands != null) listener.onAvailableCommandsChanged(availableCommands)
+                listener.onEvents(this, events)
+            }
         }
 
         @Suppress("DEPRECATION")
@@ -1004,6 +1109,12 @@ class FuoPlaybackService : MediaSessionService() {
         }
     }
 
+    internal data class PlaybackModeSnapshot(
+        val repeatMode: RepeatMode = RepeatMode.QUEUE,
+        val shuffleEnabled: Boolean = false,
+        val canChangePlaybackMode: Boolean = true,
+    )
+
     companion object {
         private const val ACTION_PLAY = "org.feeluown.mobile.action.PLAY"
         private const val ACTION_PAUSE = "org.feeluown.mobile.action.PAUSE"
@@ -1012,6 +1123,8 @@ class FuoPlaybackService : MediaSessionService() {
         private const val ACTION_SET_COLOROS_TRANSLATION_AVAILABLE =
             "org.feeluown.mobile.action.SET_COLOROS_TRANSLATION_AVAILABLE"
         private const val ACTION_STOP = "org.feeluown.mobile.action.STOP"
+        internal const val ACTION_SESSION_TOGGLE_REPEAT = "org.feeluown.mobile.session.TOGGLE_REPEAT"
+        internal const val ACTION_SESSION_TOGGLE_SHUFFLE = "org.feeluown.mobile.session.TOGGLE_SHUFFLE"
         private const val EXTRA_PLAN = "plan"
         private const val EXTRA_STOP_AFTER_CURRENT = "stop_after_current"
         private const val EXTRA_COLOROS_TRANSLATION_AVAILABLE = "coloros_translation_available"
@@ -1019,6 +1132,14 @@ class FuoPlaybackService : MediaSessionService() {
         private const val TAG = "FuoPlaybackService"
         private val COLOR_OS_TRANSLATION_COMMAND = SessionCommand(
             COLOR_OS_TOGGLE_TRANSLATION_ACTION,
+            Bundle.EMPTY,
+        )
+        private val TOGGLE_REPEAT_COMMAND = SessionCommand(
+            ACTION_SESSION_TOGGLE_REPEAT,
+            Bundle.EMPTY,
+        )
+        private val TOGGLE_SHUFFLE_COMMAND = SessionCommand(
+            ACTION_SESSION_TOGGLE_SHUFFLE,
             Bundle.EMPTY,
         )
         private val MEDIA_AUDIO_ATTRIBUTES = AudioAttributes.Builder()
@@ -1040,6 +1161,20 @@ class FuoPlaybackService : MediaSessionService() {
 
         @Volatile
         var transportControls: TransportControls? = null
+
+        private val mutablePlaybackModeState = MutableStateFlow(PlaybackModeSnapshot())
+
+        fun updatePlaybackMode(
+            repeatMode: RepeatMode,
+            shuffleEnabled: Boolean,
+            canChangePlaybackMode: Boolean,
+        ) {
+            mutablePlaybackModeState.value = PlaybackModeSnapshot(
+                repeatMode = repeatMode,
+                shuffleEnabled = shuffleEnabled,
+                canChangePlaybackMode = canChangePlaybackMode,
+            )
+        }
 
         private val mutableAudioDecoderInfo = MutableStateFlow<AudioDecoderInfo?>(null)
         val audioDecoderInfo: StateFlow<AudioDecoderInfo?> = mutableAudioDecoderInfo.asStateFlow()
@@ -1094,7 +1229,10 @@ class FuoPlaybackService : MediaSessionService() {
         }
 
         @OptIn(UnstableApi::class)
-        private fun mediaButtonPreferences(includeTranslation: Boolean): List<CommandButton> = buildList {
+        internal fun mediaButtonPreferences(
+            includeTranslation: Boolean,
+            playbackMode: PlaybackModeSnapshot = PlaybackModeSnapshot(),
+        ): List<CommandButton> = buildList {
             if (includeTranslation) {
                 add(
                     CommandButton.Builder(CommandButton.ICON_CLOSED_CAPTIONS)
@@ -1117,16 +1255,59 @@ class FuoPlaybackService : MediaSessionService() {
                     .setSlots(CommandButton.SLOT_FORWARD)
                     .build(),
             )
+            if (playbackMode.canChangePlaybackMode) {
+                add(
+                    CommandButton.Builder(
+                        if (playbackMode.shuffleEnabled) {
+                            CommandButton.ICON_SHUFFLE_ON
+                        } else {
+                            CommandButton.ICON_SHUFFLE_OFF
+                        },
+                    )
+                        .setSessionCommand(TOGGLE_SHUFFLE_COMMAND)
+                        .setDisplayName(if (playbackMode.shuffleEnabled) "随机播放" else "顺序播放")
+                        .setSlots(CommandButton.SLOT_OVERFLOW)
+                        .build(),
+                )
+                val (repeatIcon, repeatLabel) = when (playbackMode.repeatMode) {
+                    RepeatMode.OFF -> CommandButton.ICON_REPEAT_OFF to "不循环"
+                    RepeatMode.SINGLE -> CommandButton.ICON_REPEAT_ONE to "单曲循环"
+                    RepeatMode.QUEUE -> CommandButton.ICON_REPEAT_ALL to "列表循环"
+                }
+                add(
+                    CommandButton.Builder(repeatIcon)
+                        .setSessionCommand(TOGGLE_REPEAT_COMMAND)
+                        .setDisplayName(repeatLabel)
+                        .setSlots(CommandButton.SLOT_OVERFLOW)
+                        .build(),
+                )
+            }
         }
 
         @OptIn(UnstableApi::class)
         @Suppress("WrongConstant")
-        private fun queuePlayerCommands(commands: Player.Commands): Player.Commands {
-            return Player.Commands.Builder()
+        internal fun queuePlayerCommands(
+            commands: Player.Commands,
+            canChangePlaybackMode: Boolean = true,
+        ): Player.Commands {
+            val builder = Player.Commands.Builder()
                 .addAll(commands)
                 .addAll(*forcedPlayerCommands.toIntArray())
-                .build()
+            if (canChangePlaybackMode) {
+                builder.add(Player.COMMAND_SET_REPEAT_MODE)
+                builder.add(Player.COMMAND_SET_SHUFFLE_MODE)
+            } else {
+                builder.remove(Player.COMMAND_SET_REPEAT_MODE)
+                builder.remove(Player.COMMAND_SET_SHUFFLE_MODE)
+            }
+            return builder.build()
         }
+
+        internal fun RepeatMode.toMedia3RepeatMode(): Int = repeatModeToMedia3(this)
+
+        internal fun Int.toFuoRepeatMode(): RepeatMode? = media3ToRepeatMode(this)
+
+        internal fun nextRepeatMode(current: RepeatMode): RepeatMode = nextFuoRepeatMode(current)
 
         @Suppress("DEPRECATION")
         private fun handleMediaButtonEvent(intent: Intent): Boolean {
@@ -1156,5 +1337,26 @@ class FuoPlaybackService : MediaSessionService() {
         fun pause()
         fun previous()
         fun next()
+        fun setRepeatMode(mode: RepeatMode) = Unit
+        fun setShuffleEnabled(enabled: Boolean) = Unit
     }
+}
+
+internal fun repeatModeToMedia3(mode: RepeatMode): Int = when (mode) {
+    RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+    RepeatMode.SINGLE -> Player.REPEAT_MODE_ONE
+    RepeatMode.QUEUE -> Player.REPEAT_MODE_ALL
+}
+
+internal fun media3ToRepeatMode(repeatMode: Int): RepeatMode? = when (repeatMode) {
+    Player.REPEAT_MODE_OFF -> RepeatMode.OFF
+    Player.REPEAT_MODE_ONE -> RepeatMode.SINGLE
+    Player.REPEAT_MODE_ALL -> RepeatMode.QUEUE
+    else -> null
+}
+
+internal fun nextFuoRepeatMode(current: RepeatMode): RepeatMode = when (current) {
+    RepeatMode.OFF -> RepeatMode.QUEUE
+    RepeatMode.QUEUE -> RepeatMode.SINGLE
+    RepeatMode.SINGLE -> RepeatMode.OFF
 }

@@ -9,7 +9,10 @@ import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.feeluown.mobile.playback.api.PlaybackSession
 import platform.UIKit.UIViewController
 
 internal fun handleIosLocalPlaylistImportResult(
@@ -121,7 +124,7 @@ private fun IosApp(
 }
 
 private class IosAppContainer(
-    audioOutput: IosAudioOutput,
+    private val audioOutput: IosAudioOutput,
     mediaLibraryOutput: IosMediaLibraryOutput,
     downloadOutput: IosDownloadOutput,
     private val webLoginOutput: IosWebLoginOutput,
@@ -385,7 +388,53 @@ private class IosAppContainer(
             transportCoordinator = playbackFeatureOwner.transport,
             startFailureSource = playbackFeatureOwner.startFailureSource,
             scope = scope,
+        ).also(::attachIosSystemMediaSession)
+    }
+
+    private fun attachIosSystemMediaSession(session: PlaybackSession) {
+        audioOutput.setRemoteCommandHandler(
+            object : IosRemoteCommandHandler {
+                override fun play() = session.play()
+                override fun pause() = session.pause()
+                override fun toggle() = session.toggle()
+                override fun stop() = session.stop()
+                override fun next() = session.next()
+                override fun previous() = session.previous()
+                override fun seekTo(positionMs: Long) = session.seekTo(positionMs)
+                override fun setRepeatMode(mode: String) {
+                    val parsed = when (mode) {
+                        "OFF" -> RepeatMode.OFF
+                        "SINGLE" -> RepeatMode.SINGLE
+                        "QUEUE" -> RepeatMode.QUEUE
+                        else -> null
+                    } ?: return
+                    session.setRepeatMode(parsed)
+                }
+                override fun setShuffleEnabled(enabled: Boolean) = session.setShuffleEnabled(enabled)
+            },
         )
+        scope.launch {
+            session.state
+                .map { state ->
+                    IosSystemMediaStateSnapshot(
+                        canGoNext = state.canGoNext,
+                        canGoPrevious = state.canGoPrevious,
+                        repeatMode = state.repeatMode,
+                        shuffleEnabled = state.shuffleEnabled,
+                        canChangePlaybackMode = state.canChangePlaybackMode,
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { snapshot ->
+                    audioOutput.updateSystemMediaState(
+                        canGoNext = snapshot.canGoNext,
+                        canGoPrevious = snapshot.canGoPrevious,
+                        repeatMode = snapshot.repeatMode.name,
+                        shuffleEnabled = snapshot.shuffleEnabled,
+                        canChangePlaybackMode = snapshot.canChangePlaybackMode,
+                    )
+                }
+        }
     }
 
     private val searchAppPort by lazy {
@@ -499,3 +548,11 @@ private class IosAppContainer(
         providerAuthFeatureController.logout(provider.providerId)
     }
 }
+
+private data class IosSystemMediaStateSnapshot(
+    val canGoNext: Boolean,
+    val canGoPrevious: Boolean,
+    val repeatMode: RepeatMode,
+    val shuffleEnabled: Boolean,
+    val canChangePlaybackMode: Boolean,
+)
