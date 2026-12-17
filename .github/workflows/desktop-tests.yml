@@ -53,10 +53,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            desktopApp/native/audio-fingerprint/target
-            desktopApp/native/audio-capture/target
-            desktopApp/native/system-media/target
-          key: nucleus-native-linux-ubuntu26.04-x64-rust-1.98.1-${{ hashFiles('desktopApp/native/audio-fingerprint/Cargo.toml', 'desktopApp/native/audio-fingerprint/src/**', 'shared/src/commonMain/resources/audio_recognition/afp.wasm', 'desktopApp/native/audio-capture/Cargo.toml', 'desktopApp/native/audio-capture/Cargo.lock', 'desktopApp/native/audio-capture/src/**', 'desktopApp/native/system-media/Cargo.toml', 'desktopApp/native/system-media/Cargo.lock', 'desktopApp/native/system-media/src/**') }}
+            desktopApp/native/*/target
+          key: nucleus-native-linux-ubuntu26.04-x64-rust-1.98.1-${{ hashFiles('desktopApp/native/*/Cargo.toml', 'desktopApp/native/*/Cargo.lock', 'desktopApp/native/*/src/**', 'shared/src/commonMain/resources/audio_recognition/afp.wasm') }}
           restore-keys: |
             nucleus-native-linux-ubuntu26.04-x64-rust-1.98.1-
 
@@ -152,10 +150,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            desktopApp/native/audio-fingerprint/target
-            desktopApp/native/audio-capture/target
-            desktopApp/native/system-media/target
-          key: nucleus-native-windows-x64-rust-1.98.1-${{ hashFiles('desktopApp/native/audio-fingerprint/Cargo.toml', 'desktopApp/native/audio-fingerprint/src/**', 'shared/src/commonMain/resources/audio_recognition/afp.wasm', 'desktopApp/native/audio-capture/Cargo.toml', 'desktopApp/native/audio-capture/Cargo.lock', 'desktopApp/native/audio-capture/src/**', 'desktopApp/native/system-media/Cargo.toml', 'desktopApp/native/system-media/Cargo.lock', 'desktopApp/native/system-media/src/**') }}
+            desktopApp/native/*/target
+          key: nucleus-native-windows-x64-rust-1.98.1-${{ hashFiles('desktopApp/native/*/Cargo.toml', 'desktopApp/native/*/Cargo.lock', 'desktopApp/native/*/src/**', 'shared/src/commonMain/resources/audio_recognition/afp.wasm') }}
           restore-keys: |
             nucleus-native-windows-x64-rust-1.98.1-
 
@@ -230,10 +226,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            desktopApp/native/audio-fingerprint/target
-            desktopApp/native/audio-capture/target
-            desktopApp/native/system-media/target
-          key: nucleus-native-macos-arm64-rust-1.98.1-${{ hashFiles('desktopApp/native/audio-fingerprint/Cargo.toml', 'desktopApp/native/audio-fingerprint/src/**', 'shared/src/commonMain/resources/audio_recognition/afp.wasm', 'desktopApp/native/audio-capture/Cargo.toml', 'desktopApp/native/audio-capture/Cargo.lock', 'desktopApp/native/audio-capture/src/**', 'desktopApp/native/system-media/Cargo.toml', 'desktopApp/native/system-media/Cargo.lock', 'desktopApp/native/system-media/src/**') }}
+            desktopApp/native/*/target
+          key: nucleus-native-macos-arm64-rust-1.98.1-${{ hashFiles('desktopApp/native/*/Cargo.toml', 'desktopApp/native/*/Cargo.lock', 'desktopApp/native/*/src/**', 'shared/src/commonMain/resources/audio_recognition/afp.wasm') }}
           restore-keys: |
             nucleus-native-macos-arm64-rust-1.98.1-
 

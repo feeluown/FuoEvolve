@@ -5,9 +5,27 @@ name: Release
     tags:
       - "[0-9]*"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Release action to run"
+        type: choice
+        default: publish-fdroid-pages
+        options:
+          - publish-fdroid-pages
+          - release-tag
+      tag:
+        description: "Existing release tag to build and publish (required when mode=release-tag)"
+        type: string
+        required: false
+        default: ""
+      skip_tests:
+        description: "Skip test jobs when re-running an existing release tag"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && inputs.tag || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -16,9 +34,12 @@ permissions:
 jobs:
   release-preflight:
     name: Validate release identity
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      release_sha: ${{ steps.resolve.outputs.release_sha }}
 
     steps:
       - name: Checkout
@@ -27,9 +48,27 @@ jobs:
           fetch-depth: 0
 
       - name: Validate release tag and versionCode progression
+        id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            tag="$GITHUB_REF_NAME"
+            target_sha="$GITHUB_SHA"
+          else
+            tag="${INPUT_TAG#"refs/tags/"}"
+            if [[ -z "$tag" ]]; then
+              echo "::error::Input 'tag' is required when mode=release-tag"
+              exit 1
+            fi
+            if ! git show-ref --verify --quiet "refs/tags/${tag}"; then
+              echo "::error::Release tag does not exist: ${tag}"
+              exit 1
+            fi
+            target_sha="$(git rev-parse "refs/tags/${tag}^{commit}")"
+          fi
+
           version_pattern='^[0-9]+(\.[0-9]+){2,3}$'
           if [[ ! "$tag" =~ $version_pattern ]]; then
             echo "::error::Release tag must be a 3- or 4-component numeric version: $tag"
@@ -52,7 +91,7 @@ jobs:
           fi
 
           mapfile -t same_commit_tags < <(
-            (git tag --points-at "$GITHUB_SHA" --list '[0-9]*' | grep -E "$version_pattern" || true) | sort -V
+            (git tag --points-at "$target_sha" --list '[0-9]*' | grep -E "$version_pattern" || true) | sort -V
           )
           if (( ${#same_commit_tags[@]} != 1 )) || [[ "${same_commit_tags[0]:-}" != "$tag" ]]; then
             echo "::error::Release commit must have exactly one numeric version tag. Found: ${same_commit_tags[*]:-none}"
@@ -61,46 +100,67 @@ jobs:
 
           if (( latest_index > 0 )); then
             previous_tag="${release_tags[$((latest_index - 1))]}"
-            if ! git merge-base --is-ancestor "$previous_tag" "$GITHUB_SHA"; then
+            if ! git merge-base --is-ancestor "$previous_tag" "$target_sha"; then
               echo "::error::Release $tag is not descended from previous release $previous_tag"
               exit 1
             fi
             previous_count="$(git rev-list --count "$previous_tag")"
-            current_count="$(git rev-list --count "$GITHUB_SHA")"
+            current_count="$(git rev-list --count "$target_sha")"
             if (( current_count <= previous_count )); then
               echo "::error::Release $tag would not advance Android versionCode: current=$current_count previous=$previous_count"
               exit 1
             fi
           fi
 
+          echo "release_tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "release_sha=${target_sha}" >> "$GITHUB_OUTPUT"
+
   android-tests:
     name: Android tests
     needs: release-preflight
-    if: github.event_name == 'push'
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && !inputs.skip_tests)
     uses: ./.github/workflows/android-tests.yml
+    with:
+      checkout_ref: ${{ needs.release-preflight.outputs.release_sha }}
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
   desktop-tests:
     name: Desktop tests
     needs: release-preflight
-    if: github.event_name == 'push'
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && !inputs.skip_tests)
     uses: ./.github/workflows/desktop-tests.yml
+    with:
+      checkout_ref: ${{ needs.release-preflight.outputs.release_sha }}
 
   ios-tests:
     name: iOS tests
     needs: release-preflight
-    if: github.event_name == 'push'
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && !inputs.skip_tests)
     uses: ./.github/workflows/ios-tests.yml
+    with:
+      checkout_ref: ${{ needs.release-preflight.outputs.release_sha }}
 
   build-android-release:
     name: Build signed Android release APK
-    if: github.event_name == 'push'
     needs:
+      - release-preflight
       - android-tests
+    if: >-
+      always() &&
+      needs.release-preflight.result == 'success' &&
+      (needs.android-tests.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && inputs.skip_tests && needs.android-tests.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      RELEASE_TAG: ${{ needs.release-preflight.outputs.release_tag }}
       FUO_SIGNING_STORE_FILE: ${{ github.workspace }}/signing/fuo-evolve.jks
       FUO_SIGNING_STORE_PASSWORD: ${{ secrets.FUO_SIGNING_STORE_PASSWORD }}
       FUO_SIGNING_KEY_ALIAS: ${{ secrets.FUO_SIGNING_KEY_ALIAS }}
@@ -112,6 +172,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ needs.release-preflight.outputs.release_sha }}
 
       - name: Prepare Git refs for Gradle versioning
         run: |
@@ -129,9 +190,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
-          build-scan-publish: true
-          build-scan-terms-of-use-url: https://gradle.com/terms-of-service
-          build-scan-terms-of-use-agree: "yes"
           add-job-summary: never
 
       - name: Prepare signing keystore
@@ -151,11 +209,22 @@ jobs:
         run: |
           if [ -n "$GRADLE_ENCRYPTION_KEY" ]; then
             echo "Using Gradle configuration cache."
-            ./gradlew --configuration-cache :androidApp:assembleRelease
+            gradle_flag="--configuration-cache"
           else
             echo "::warning::GRADLE_ENCRYPTION_KEY is not configured; configuration cache persistence is disabled."
-            ./gradlew --no-configuration-cache :androidApp:assembleRelease
+            gradle_flag="--no-configuration-cache"
           fi
+          for attempt in 1 2 3; do
+            if ./gradlew "$gradle_flag" :androidApp:assembleRelease; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((attempt * 15))
+            echo "::warning::Gradle assembleRelease failed on attempt ${attempt}; retrying in ${delay}s..."
+            sleep "$delay"
+          done
 
       - name: Prepare release APK asset
         id: asset
@@ -163,14 +232,15 @@ jobs:
           RELEASE_APK_GLOB: androidApp/build/outputs/apk/release/*.apk
         run: |
           mkdir -p build/artifacts
-          tag="${GITHUB_REF_NAME//\//-}"
+          tag="${RELEASE_TAG//\//-}"
           mapfile -t apks < <(compgen -G "$RELEASE_APK_GLOB" || true)
           if [ "${#apks[@]}" -ne 1 ]; then
             echo "::error::Expected exactly one multi-ABI release APK, found ${#apks[@]}"
             printf '%s\n' "${apks[@]}"
             exit 1
           fi
-          asset_path="build/artifacts/fuo-evolve-${tag}-android-signed.apk"
+          asset_name="fuo-evolve-${tag}-android-signed.apk"
+          asset_path="build/artifacts/${asset_name}"
           cp "${apks[0]}" "$asset_path"
 
           android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -179,8 +249,8 @@ jobs:
           badging="$("$aapt" dump badging "$asset_path")"
           apk_version_name="$(sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p" <<< "$badging")"
           apk_version_code="$(sed -n "s/^package:.* versionCode='\([^']*\)'.*/\1/p" <<< "$badging")"
-          if [[ "$apk_version_name" != "$GITHUB_REF_NAME" ]]; then
-            echo "::error::APK versionName $apk_version_name does not match release tag $GITHUB_REF_NAME"
+          if [[ "$apk_version_name" != "$RELEASE_TAG" ]]; then
+            echo "::error::APK versionName $apk_version_name does not match release tag $RELEASE_TAG"
             exit 1
           fi
           if [[ ! "$apk_version_code" =~ ^[1-9][0-9]*$ ]]; then
@@ -188,46 +258,65 @@ jobs:
             exit 1
           fi
           echo "Validated Android release identity: versionName=$apk_version_name versionCode=$apk_version_code"
+          echo "name=$asset_name" >> "$GITHUB_OUTPUT"
           echo "path=$asset_path" >> "$GITHUB_OUTPUT"
 
       - name: Upload release APK asset
         uses: actions/upload-artifact@v7
         with:
-          name: fuo-evolve-android-release
+          name: ${{ steps.asset.outputs.name }}
           path: ${{ steps.asset.outputs.path }}
           archive: false
           if-no-files-found: error
 
   build-desktop-release:
     name: Build desktop release packages
-    if: github.event_name == 'push'
     needs:
+      - release-preflight
       - desktop-tests
+    if: >-
+      always() &&
+      needs.release-preflight.result == 'success' &&
+      (needs.desktop-tests.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && inputs.skip_tests && needs.desktop-tests.result == 'skipped'))
     uses: ./.github/workflows/desktop-packaging.yml
+    with:
+      checkout_ref: ${{ needs.release-preflight.outputs.release_sha }}
 
   publish-release:
     name: Publish release
     needs:
+      - release-preflight
       - build-android-release
       - build-desktop-release
       - ios-tests
-    if: github.event_name == 'push'
+    if: >-
+      always() &&
+      needs.release-preflight.result == 'success' &&
+      needs.build-android-release.result == 'success' &&
+      needs.build-desktop-release.result == 'success' &&
+      (needs.ios-tests.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && inputs.mode == 'release-tag' && inputs.skip_tests && needs.ios-tests.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: read
+    env:
+      RELEASE_TAG: ${{ needs.release-preflight.outputs.release_tag }}
+      RELEASE_SHA: ${{ needs.release-preflight.outputs.release_sha }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ needs.release-preflight.outputs.release_sha }}
 
       - name: Download Android release asset
         uses: actions/download-artifact@v8
         with:
-          name: fuo-evolve-${{ github.ref_name }}-android-signed.apk
+          name: fuo-evolve-${{ needs.release-preflight.outputs.release_tag }}-android-signed.apk
           path: build/android-release
 
       - name: Download desktop release assets
@@ -240,7 +329,7 @@ jobs:
       - name: Prepare and verify release assets
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME//\//-}"
+          tag="${RELEASE_TAG//\//-}"
           mkdir -p build/artifacts
 
           android="build/android-release/fuo-evolve-${tag}-android-signed.apk"
@@ -292,7 +381,7 @@ jobs:
       - name: Collect release context
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/collect-release-context.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" build/release-context.md
+        run: bash scripts/collect-release-context.sh "$RELEASE_TAG" "$RELEASE_SHA" build/release-context.md
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -337,6 +426,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ needs.release-preflight.outputs.release_tag }}
           files: build/artifacts/*
           body_path: build/release-intro.md
           fail_on_unmatched_files: true
@@ -346,8 +436,8 @@ jobs:
   publish-aur:
     name: Publish AUR source package
     needs:
+      - release-preflight
       - publish-release
-    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency:
@@ -356,6 +446,7 @@ jobs:
     permissions:
       contents: read
     env:
+      RELEASE_TAG: ${{ needs.release-preflight.outputs.release_tag }}
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
 
     steps:
@@ -363,21 +454,22 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ needs.release-preflight.outputs.release_sha }}
 
       - name: Render source-based AUR package
         run: |
           set -euo pipefail
-          release_commit="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
-          bash scripts/render-aur-package.sh "$GITHUB_REF_NAME" "$release_commit" build/aur
+          release_commit="$(git rev-parse "${RELEASE_TAG}^{commit}")"
+          bash scripts/render-aur-package.sh "$RELEASE_TAG" "$release_commit" build/aur
 
       - name: Verify AUR package payload
         run: |
           set -euo pipefail
           test -s build/aur/PKGBUILD
           test -s build/aur/.SRCINFO
-          grep -Fq "pkgver = ${GITHUB_REF_NAME}" build/aur/.SRCINFO
+          grep -Fq "pkgver = ${RELEASE_TAG}" build/aur/.SRCINFO
           grep -Fq 'archive/refs/tags/${pkgver}.tar.gz' build/aur/PKGBUILD
-          grep -Fq "archive/refs/tags/${GITHUB_REF_NAME}.tar.gz" build/aur/.SRCINFO
+          grep -Fq "archive/refs/tags/${RELEASE_TAG}.tar.gz" build/aur/.SRCINFO
           if find build/aur -maxdepth 1 -type f ! -name PKGBUILD ! -name .SRCINFO -print -quit | grep -q .; then
             echo "::error::AUR payload contains files other than PKGBUILD and .SRCINFO"
             find build/aur -maxdepth 1 -type f -print
@@ -416,10 +508,10 @@ jobs:
           if [ -s "$aur_dir/.SRCINFO" ]; then
             current_version="$(awk -F' = ' '$1 ~ /^[[:space:]]*pkgver$/ { print $2; exit }' "$aur_dir/.SRCINFO")"
           fi
-          if [ -n "$current_version" ] && [ "$current_version" != "$GITHUB_REF_NAME" ]; then
-            newest_version="$(printf '%s\n%s\n' "$current_version" "$GITHUB_REF_NAME" | sort -V | tail -n 1)"
+          if [ -n "$current_version" ] && [ "$current_version" != "$RELEASE_TAG" ]; then
+            newest_version="$(printf '%s\n%s\n' "$current_version" "$RELEASE_TAG" | sort -V | tail -n 1)"
             if [ "$newest_version" = "$current_version" ]; then
-              echo "AUR already has newer version $current_version; skipping older release $GITHUB_REF_NAME."
+              echo "AUR already has newer version $current_version; skipping older release $RELEASE_TAG."
               exit 0
             fi
           fi
@@ -433,11 +525,106 @@ jobs:
           git -C "$aur_dir" add -A
 
           if git -C "$aur_dir" diff --cached --quiet; then
-            echo "AUR package already matches release ${GITHUB_REF_NAME}; nothing to push."
+            echo "AUR package already matches release ${RELEASE_TAG}; nothing to push."
             exit 0
           fi
 
-          git -C "$aur_dir" commit -m "Update to ${GITHUB_REF_NAME}"
+          git -C "$aur_dir" commit -m "Update to ${RELEASE_TAG}"
+          git -C "$aur_dir" push origin HEAD:master
+
+  publish-aur-bin:
+    name: Publish AUR binary package
+    needs:
+      - release-preflight
+      - publish-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: fuoevolve-aur-bin-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ needs.release-preflight.outputs.release_tag }}
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      GITHUB_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout released sources
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.release-preflight.outputs.release_sha }}
+          fetch-depth: 0
+
+      - name: Render binary AUR metadata
+        run: |
+          set -euo pipefail
+          bash scripts/render-aur-bin-package.sh "$RELEASE_TAG" build/aur-bin
+
+      - name: Verify binary AUR payload
+        run: |
+          set -euo pipefail
+          test -s build/aur-bin/PKGBUILD
+          test -s build/aur-bin/.SRCINFO
+          grep -Fq 'pkgname=fuoevolve-bin' build/aur-bin/PKGBUILD
+          grep -Fq "pkgver = ${RELEASE_TAG}" build/aur-bin/.SRCINFO
+          grep -Fq "releases/download/${RELEASE_TAG}/FuoEvolve-${RELEASE_TAG}-linux-x64.pkg.tar.zst" build/aur-bin/.SRCINFO
+          if find build/aur-bin -maxdepth 1 -type f ! -name PKGBUILD ! -name .SRCINFO -print -quit | grep -q .; then
+            echo '::error::Unexpected file in binary AUR payload'
+            exit 1
+          fi
+
+      - name: Configure AUR SSH authentication
+        run: |
+          set -euo pipefail
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo '::error::AUR_SSH_PRIVATE_KEY is not configured'
+            exit 1
+          fi
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" | sed 's/\r$//' > "$HOME/.ssh/aur"
+          chmod 600 "$HOME/.ssh/aur"
+          ssh-keyscan -H aur.archlinux.org >> "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          cat > "$HOME/.ssh/config" <<'EOF'
+          Host aur.archlinux.org
+            User aur
+            IdentityFile ~/.ssh/aur
+            IdentitiesOnly yes
+            BatchMode yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
+      - name: Publish PKGBUILD to AUR
+        run: |
+          set -euo pipefail
+          aur_dir=build/aur-bin-repo
+          git -c init.defaultBranch=master clone ssh://aur@aur.archlinux.org/fuoevolve-bin.git "$aur_dir"
+
+          current_version=""
+          if [ -s "$aur_dir/.SRCINFO" ]; then
+            current_version="$(awk -F' = ' '$1 ~ /^[[:space:]]*pkgver$/ { print $2; exit }' "$aur_dir/.SRCINFO")"
+          fi
+          if [ -n "$current_version" ] && [ "$current_version" != "$RELEASE_TAG" ]; then
+            newest_version="$(printf '%s\n%s\n' "$current_version" "$RELEASE_TAG" | sort -V | tail -n 1)"
+            if [ "$newest_version" = "$current_version" ]; then
+              echo "AUR already has newer version $current_version; skipping $RELEASE_TAG."
+              exit 0
+            fi
+          fi
+
+          find "$aur_dir" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp build/aur-bin/PKGBUILD "$aur_dir/PKGBUILD"
+          cp build/aur-bin/.SRCINFO "$aur_dir/.SRCINFO"
+          git -C "$aur_dir" config user.name 'FuoEvolve Release Bot'
+          git -C "$aur_dir" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$aur_dir" add -A
+
+          if git -C "$aur_dir" diff --cached --quiet; then
+            echo "fuoevolve-bin already matches $RELEASE_TAG; nothing to push."
+            exit 0
+          fi
+          git -C "$aur_dir" commit -m "Update to ${RELEASE_TAG}"
           git -C "$aur_dir" push origin HEAD:master
 
   publish-fdroid-pages:
@@ -445,8 +632,8 @@ jobs:
     needs: publish-release
     if: >-
       always() &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') ||
-       (github.event_name == 'push' && needs.publish-release.result == 'success'))
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'publish-fdroid-pages' && github.ref == 'refs/heads/master') ||
+       needs.publish-release.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:

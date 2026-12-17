@@ -3,12 +3,18 @@ name: AUR binary package tests
 "on":
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths:
+      - "desktopApp/packaging/aur-bin/**"
+      - "scripts/render-aur-bin-package.sh"
+      - ".github/workflows/aur-bin-tests.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -31,8 +37,15 @@ jobs:
       - name: Render and validate metadata
         run: |
           set -euo pipefail
-          tag="$(git tag --list '[0-9]*' --sort=-v:refname | head -n 1)"
-          test -n "$tag"
+          tag="$(
+            gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" \
+              --jq '[.[] | select(.draft == false and .prerelease == false) | select([.assets[].name | test("^FuoEvolve-[0-9]+(\\.[0-9]+){2,3}-linux-x64\\.pkg\\.tar\\.zst$")] | any) | .tag_name][0] // ""'
+          )"
+          if [[ -z "$tag" ]]; then
+            echo "::warning::No published GitHub Release with an Arch package asset was found; skipping binary asset validation."
+            exit 0
+          fi
+          echo "Validating AUR binary package against published release tag: $tag"
           bash scripts/render-aur-bin-package.sh "$tag" build/aur-bin
           test -s build/aur-bin/PKGBUILD
           test -s build/aur-bin/.SRCINFO

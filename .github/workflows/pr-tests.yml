@@ -8,6 +8,7 @@ name: PR Tests
       - reopened
       - ready_for_review
       - converted_to_draft
+      - labeled
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
@@ -17,8 +18,80 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect affected targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      ios: ${{ steps.filter.outputs.ios }}
+      aur: ${{ steps.filter.outputs.aur }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          android=false
+          desktop=false
+          ios=false
+          aur=false
+
+          if ! mapfile -t changed_files < <(git diff --name-only "${BASE_SHA}...${HEAD_SHA}"); then
+            android=true
+            desktop=true
+            ios=true
+            aur=true
+          else
+            for path in "${changed_files[@]}"; do
+              case "$path" in
+                shared/*|core/*|feature/*|playback/*|provider/*|persistence/*|gradle/*|build.gradle.kts|settings.gradle.kts|gradle.properties|gradlew|gradlew.bat|.github/workflows/pr-tests.yml)
+                  android=true
+                  desktop=true
+                  ios=true
+                  ;;
+              esac
+              case "$path" in
+                androidApp/*|.github/workflows/android-tests.yml)
+                  android=true
+                  ;;
+              esac
+              case "$path" in
+                desktopApp/*|desktopRuntime/*|.github/workflows/desktop-tests.yml|.github/workflows/desktop-packaging.yml|.github/actions/setup-nucleus/*)
+                  desktop=true
+                  ;;
+              esac
+              case "$path" in
+                iosApp/*|.github/workflows/ios-tests.yml)
+                  ios=true
+                  ;;
+              esac
+              case "$path" in
+                scripts/*|desktopApp/packaging/aur*|.github/workflows/release.yml|.github/workflows/pr-tests.yml)
+                  aur=true
+                  ;;
+              esac
+            done
+          fi
+
+          echo "android=${android}" | tee -a "$GITHUB_OUTPUT"
+          echo "desktop=${desktop}" | tee -a "$GITHUB_OUTPUT"
+          echo "ios=${ios}" | tee -a "$GITHUB_OUTPUT"
+          echo "aur=${aur}" | tee -a "$GITHUB_OUTPUT"
+
   aur-source-package:
     name: AUR source package metadata
+    needs: changes
+    if: needs.changes.outputs.aur == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
@@ -50,14 +123,19 @@ jobs:
 
   android:
     name: Android
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     uses: ./.github/workflows/android-tests.yml
     secrets:
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
   android-package:
     name: Android signed release APK
-    needs: android
+    needs:
+      - changes
+      - android
     if: >-
+      needs.changes.outputs.android == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft
     runs-on: ubuntu-24.04
@@ -106,7 +184,18 @@ jobs:
           printf '%s' "$FUO_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$FUO_SIGNING_STORE_FILE"
 
       - name: Build signed release APK
-        run: ./gradlew --configuration-cache :androidApp:assembleRelease
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew --configuration-cache :androidApp:assembleRelease; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            delay=$((attempt * 15))
+            echo "::warning::Gradle assembleRelease failed on attempt ${attempt}; retrying in ${delay}s..."
+            sleep "$delay"
+          done
 
       - name: Prepare PR release APK artifact
         id: artifact
@@ -135,16 +224,24 @@ jobs:
 
   desktop:
     name: Desktop
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     uses: ./.github/workflows/desktop-tests.yml
 
   ios:
     name: iOS
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     uses: ./.github/workflows/ios-tests.yml
 
   desktop-package:
     name: Desktop packages
-    needs: desktop
+    needs:
+      - changes
+      - desktop
     if: >-
+      needs.changes.outputs.desktop == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft
+      !github.event.pull_request.draft &&
+      contains(github.event.pull_request.labels.*.name, 'build-desktop-packages')
     uses: ./.github/workflows/desktop-packaging.yml
