@@ -471,6 +471,20 @@ internal class AndroidAppContainer(
             override fun pause() = session.pause()
             override fun previous() = session.previous()
             override fun next() = session.next()
+            override fun setRepeatMode(mode: RepeatMode) = session.setRepeatMode(mode)
+            override fun setShuffleEnabled(enabled: Boolean) = session.setShuffleEnabled(enabled)
+        }
+
+        appScope.launch {
+            session.state.map { state ->
+                Triple(state.repeatMode, state.shuffleEnabled, state.canChangePlaybackMode)
+            }.distinctUntilChanged().collect { (repeatMode, shuffleEnabled, canChangePlaybackMode) ->
+                FuoPlaybackService.updatePlaybackMode(
+                    repeatMode = repeatMode,
+                    shuffleEnabled = shuffleEnabled,
+                    canChangePlaybackMode = canChangePlaybackMode,
+                )
+            }
         }
 
         appScope.launch {
