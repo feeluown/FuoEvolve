@@ -93,6 +93,26 @@ class DesktopMpvPlaybackEngineTest {
     }
 
     @Test
+    fun volumeAppliesToBackendOnPlayAndSurvivesBackendRecreation() {
+        val backend = RecordingBackend()
+        val engine = DesktopMpvPlaybackEngine { backend }
+        val track = track("volume")
+        val payload = payload(track)
+
+        engine.setVolume(0.35)
+        assertEquals(0.35, engine.state.value.volume)
+        assertEquals(listOf(0.35), backend.volumeRequests)
+
+        backend.volumeRequests.clear()
+        engine.close()
+        engine.play(track, payload)
+
+        assertEquals(listOf(0.35), backend.volumeRequests)
+        assertEquals(0.35, engine.state.value.volume)
+        engine.close()
+    }
+
+    @Test
     fun reloadingAfterPauseClearsNativePauseBeforePlaybackRestart() {
         lateinit var listener: (DesktopMpvBackendEvent) -> Unit
         val backend = RecordingBackend()
@@ -152,6 +172,7 @@ private class RecordingBackend : DesktopMpvBackend {
     var nativePaused = false
     var loadedUrl: String? = null
     var loadedHeaders: Map<String, String> = emptyMap()
+    val volumeRequests = mutableListOf<Double>()
 
     override fun load(url: String, headers: Map<String, String>) {
         loadedUrl = url
@@ -160,6 +181,10 @@ private class RecordingBackend : DesktopMpvBackend {
 
     override fun setPaused(paused: Boolean) {
         nativePaused = paused
+    }
+
+    override fun setVolume(volume: Double) {
+        volumeRequests += volume
     }
 
     override fun stop() = Unit

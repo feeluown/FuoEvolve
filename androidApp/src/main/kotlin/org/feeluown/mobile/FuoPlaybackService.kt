@@ -58,6 +58,10 @@ import java.util.concurrent.CopyOnWriteArraySet
 class FuoPlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    @Volatile
+    private var appVolume: Double = DEFAULT_PLAYBACK_VOLUME
+    @Volatile
+    private var appVolumeInitialized = false
     private var headphoneDisconnectMonitor: AndroidHeadphoneDisconnectMonitor? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var settingsJob: Job? = null
@@ -254,7 +258,7 @@ class FuoPlaybackService : MediaSessionService() {
                     }
                 })
             }
-        player = exoPlayer
+        player = exoPlayer.also { it.volume = appVolume.toFloat() }
         serviceScope.launch(Dispatchers.Main.immediate) {
             singleTrackRepeatEnabled.collect { enabled ->
                 applyLogicalTrackEndGate()
@@ -267,6 +271,10 @@ class FuoPlaybackService : MediaSessionService() {
                 settingsRepository.state.collect { settingsState ->
                     if (!settingsState.isLoaded) return@collect
                     withContext(Dispatchers.Main.immediate) {
+                        if (!appVolumeInitialized) {
+                            appVolumeInitialized = true
+                            applyAppVolume(settingsState.settings.playbackVolume)
+                        }
                         player?.setAudioAttributes(
                             MEDIA_AUDIO_ATTRIBUTES,
                             settingsState.settings.pauseOnOtherAppPlayback,
@@ -368,8 +376,13 @@ class FuoPlaybackService : MediaSessionService() {
                 player?.stop()
                 mutablePlaybackState.value = PlaybackState(
                     status = PlayerStatus.Error,
+                    volume = appVolume,
                     errorMessage = throwable.message ?: "播放计划无效",
                 )
+            }
+            ACTION_SET_VOLUME -> {
+                appVolumeInitialized = true
+                applyAppVolume(intent.getDoubleExtra(EXTRA_VOLUME, appVolume))
             }
             ACTION_PAUSE -> {
                 pauseRequestedDuringLoad = true
@@ -433,6 +446,16 @@ class FuoPlaybackService : MediaSessionService() {
         AppLogger.i(TAG, "headphones disconnected; paused playback generation=$activeGeneration")
     }
 
+    private fun applyAppVolume(volume: Double) {
+        val normalized = normalizePlaybackVolume(volume)
+        appVolume = normalized
+        player?.volume = normalized.toFloat()
+        val current = mutablePlaybackState.value
+        if (current.volume != normalized) {
+            mutablePlaybackState.value = current.copy(volume = normalized)
+        }
+    }
+
     private fun publishPendingLoadPause() {
         if (activePlayback != null) return
         val state = mutablePlaybackState.value
@@ -471,7 +494,7 @@ class FuoPlaybackService : MediaSessionService() {
         player = null
         mutableAudioDecoderInfo.value = null
         mutableAudioFormatInfo.value = null
-        mutablePlaybackState.value = PlaybackState()
+        mutablePlaybackState.value = PlaybackState(volume = appVolume)
         super.onDestroy()
     }
 
@@ -499,6 +522,7 @@ class FuoPlaybackService : MediaSessionService() {
             status = PlayerStatus.Loading,
             currentTrack = first.track,
             durationMs = first.track.durationMs ?: 0L,
+            volume = appVolume,
             lyrics = first.track.lyrics,
             playbackGeneration = plan.generation,
             playbackQueueEntryId = first.queueEntryId,
@@ -532,6 +556,7 @@ class FuoPlaybackService : MediaSessionService() {
                 mutablePlaybackState.value = PlaybackState(
                     status = PlayerStatus.Error,
                     currentTrack = first.track,
+                    volume = appVolume,
                     playbackGeneration = plan.generation,
                     playbackQueueEntryId = first.queueEntryId,
                     errorMessage = throwable.message ?: "音频资源加载失败",
@@ -844,6 +869,7 @@ class FuoPlaybackService : MediaSessionService() {
                 positionMs = currentPlayer.currentPosition.coerceAtLeast(0L),
                 durationMs = currentPlayer.duration.takeIf { it > 0L } ?: prepared.payload.durationMs ?: 0L,
                 bufferedMs = currentPlayer.bufferedPosition.coerceAtLeast(0L),
+                volume = appVolume,
                 lyrics = prepared.payload.lyrics,
                 audioQuality = prepared.payload.audioQuality,
                 playbackParts = prepared.payload.parts,
@@ -874,6 +900,7 @@ class FuoPlaybackService : MediaSessionService() {
             positionMs = currentPlayer.currentPosition.coerceAtLeast(0L),
             durationMs = currentPlayer.duration.takeIf { it > 0L } ?: prepared.payload.durationMs ?: 0L,
             bufferedMs = currentPlayer.bufferedPosition.coerceAtLeast(0L),
+            volume = appVolume,
             lyrics = prepared.payload.lyrics,
             audioQuality = prepared.payload.audioQuality,
             playbackParts = prepared.payload.parts,
@@ -1138,6 +1165,7 @@ class FuoPlaybackService : MediaSessionService() {
         private const val ACTION_PLAY = "org.feeluown.mobile.action.PLAY"
         private const val ACTION_PAUSE = "org.feeluown.mobile.action.PAUSE"
         private const val ACTION_RESUME = "org.feeluown.mobile.action.RESUME"
+        private const val ACTION_SET_VOLUME = "org.feeluown.mobile.action.SET_VOLUME"
         private const val ACTION_SET_STOP_AFTER_CURRENT = "org.feeluown.mobile.action.SET_STOP_AFTER_CURRENT"
         private const val ACTION_SET_COLOROS_TRANSLATION_AVAILABLE =
             "org.feeluown.mobile.action.SET_COLOROS_TRANSLATION_AVAILABLE"
@@ -1145,6 +1173,7 @@ class FuoPlaybackService : MediaSessionService() {
         internal const val ACTION_SESSION_TOGGLE_REPEAT = "org.feeluown.mobile.session.TOGGLE_REPEAT"
         internal const val ACTION_SESSION_TOGGLE_SHUFFLE = "org.feeluown.mobile.session.TOGGLE_SHUFFLE"
         private const val EXTRA_PLAN = "plan"
+        private const val EXTRA_VOLUME = "volume"
         private const val EXTRA_STOP_AFTER_CURRENT = "stop_after_current"
         private const val EXTRA_COLOROS_TRANSLATION_AVAILABLE = "coloros_translation_available"
         private const val PLAYBACK_RESOLVE_TIMEOUT_MS = 30_000L
@@ -1217,6 +1246,18 @@ class FuoPlaybackService : MediaSessionService() {
 
         fun resume(context: Context) {
             start(context, Intent(context, FuoPlaybackService::class.java).setAction(ACTION_RESUME))
+        }
+
+        fun setVolume(context: Context, volume: Double) {
+            if (!volume.isFinite()) return
+            val normalized = normalizePlaybackVolume(volume)
+            start(
+                context,
+                Intent(context, FuoPlaybackService::class.java).apply {
+                    action = ACTION_SET_VOLUME
+                    putExtra(EXTRA_VOLUME, normalized)
+                },
+            )
         }
 
         private val singleTrackRepeatEnabled = MutableStateFlow(false)

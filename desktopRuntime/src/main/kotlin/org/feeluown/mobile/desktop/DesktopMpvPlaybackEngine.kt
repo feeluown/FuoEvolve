@@ -208,6 +208,7 @@ class DesktopMpvPlaybackEngine(
             return
         }
         runCatching {
+            activeBackend.setVolume(volume)
             // loadfile inherits libmpv's current pause property. A fresh playback request is a
             // play intent; PersistentDesktopPlaybackEngine reapplies a pause requested while the
             // asynchronous start is in progress.
