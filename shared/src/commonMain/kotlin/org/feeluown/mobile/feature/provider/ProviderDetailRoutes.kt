@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 
 data class ProviderDetailUiGraph(
     val owners: ProviderDetailOwners,
@@ -216,6 +217,35 @@ fun ProviderPlaylistDetailRoute(playlist: ProviderPlaylist, category: ProviderFe
     val displayPlaylist = state.playlist ?: playlist
     val sharePayload = displayPlaylist.toSharePayload()
     var showDeleteDialog by remember(displayPlaylist.id) { mutableStateOf(false) }
+    val sortOptions = displayPlaylist.trackSortOptions
+    val supportsTrackSearch = displayPlaylist.canSearchTracks
+    val supportsTrackQuery = supportsTrackSearch || sortOptions.isNotEmpty()
+    var trackSearchInput by remember(displayPlaylist.id) { mutableStateOf("") }
+    var selectedSort by remember(displayPlaylist.id, sortOptions) {
+        mutableStateOf(sortOptions.firstOrNull() ?: ProviderPlaylistTrackSort.Default)
+    }
+    val effectiveSort = selectedSort.takeIf { it in sortOptions }
+        ?: sortOptions.firstOrNull()
+        ?: ProviderPlaylistTrackSort.Default
+    var appliedQuery by remember(displayPlaylist.id, sortOptions) {
+        mutableStateOf(ProviderPlaylistTrackQuery(keyword = "", sort = effectiveSort))
+    }
+    LaunchedEffect(
+        displayPlaylist.id,
+        supportsTrackQuery,
+        supportsTrackSearch,
+        trackSearchInput,
+        selectedSort,
+        sortOptions,
+    ) {
+        if (!supportsTrackQuery) return@LaunchedEffect
+        val keyword = if (supportsTrackSearch) trackSearchInput.trim() else ""
+        if (keyword.isNotEmpty()) delay(350)
+        val targetQuery = ProviderPlaylistTrackQuery(keyword = keyword, sort = effectiveSort)
+        if (targetQuery == appliedQuery) return@LaunchedEffect
+        appliedQuery = targetQuery
+        owner.updateQuery(targetQuery)
+    }
 
     Scaffold(
         topBar = {
@@ -282,9 +312,21 @@ fun ProviderPlaylistDetailRoute(playlist: ProviderPlaylist, category: ProviderFe
             content = {
                 LoadingIndicator(state.isLoading)
                 state.errorMessage?.let { ProviderContentMessage(it) }
+                if (supportsTrackQuery) {
+                    ProviderPlaylistTrackQueryBar(
+                        query = trackSearchInput,
+                        onQueryChange = { trackSearchInput = it },
+                        showSearch = supportsTrackSearch,
+                        sortOptions = sortOptions,
+                        selectedSort = effectiveSort,
+                        onSortChange = { selectedSort = it },
+                        isLoading = state.isLoading,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    )
+                }
                 ProviderDetailTrackList(
                     tracks = state.tracks,
-                    emptyMessage = "歌单暂无歌曲",
+                    emptyMessage = if (appliedQuery.keyword.isNotBlank()) "没有匹配的歌曲" else "歌单暂无歌曲",
                     showEmpty = !state.isLoading && state.errorMessage == null,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     onClick = owner::play,

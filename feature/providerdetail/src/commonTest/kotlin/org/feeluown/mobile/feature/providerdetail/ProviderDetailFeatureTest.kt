@@ -102,6 +102,48 @@ class ProviderDetailFeatureTest {
     }
 
     @Test
+    fun playlistQueryUpdatesReloadFromProviderWithQuery() = runTest {
+        val port = PlaylistPort()
+        val playlist = FakePlaylist("p1", "歌单", "netease")
+        port.pageProvider = { offset, query ->
+            if (query == null) {
+                ProviderPlaylistDetailPage(
+                    playlist = playlist,
+                    tracks = listOf(FakeTrack("t1", "默认", "netease")),
+                    nextOffset = 1,
+                    hasMore = false,
+                )
+            } else {
+                ProviderPlaylistDetailPage(
+                    playlist = playlist,
+                    tracks = listOf(FakeTrack("t2", "结果", "netease")),
+                    nextOffset = 1,
+                    hasMore = false,
+                )
+            }
+        }
+        val owner = createProviderPlaylistDetailFeatureOwner(port, backgroundScope)
+
+        owner.activate(playlist, FakeCategory.Other)
+        runCurrent()
+        assertEquals(listOf("t1"), owner.state.value.tracks.map(FakeTrack::id))
+        assertEquals(listOf<FakeQuery?>(null), port.loadedQueries)
+
+        val query = FakeQuery(keyword = "结果", sort = "view")
+        owner.updateQuery(query)
+        runCurrent()
+
+        assertEquals(listOf("t2"), owner.state.value.tracks.map(FakeTrack::id))
+        assertEquals(listOf(null, query), port.loadedQueries)
+
+        owner.play(0)
+        runCurrent()
+        assertEquals(1, port.recordedPlaybackCount)
+        assertEquals(listOf("t2"), port.playedSelections.single().first.map(FakeTrack::id))
+        assertEquals(0, port.playedSelections.single().second)
+    }
+
+    @Test
     fun mediaItemFavoriteStateAndMutationStayOwnedByFeature() = runTest {
         val port = MediaPort()
         val owner = createProviderMediaItemDetailFeatureOwner(port, backgroundScope)
@@ -135,6 +177,7 @@ class ProviderDetailFeatureTest {
 
     private data class FakeFeature(val id: String, val title: String, val providerId: String)
     private data class FakeTrack(val id: String, val title: String = id, val source: String = "")
+    private data class FakeQuery(val keyword: String = "", val sort: String = "")
     private data class FakeContent(
         val tracks: List<FakeTrack>,
         val nextOffset: Int,
@@ -181,20 +224,29 @@ class ProviderDetailFeatureTest {
         }
     }
 
-    private class PlaylistPort : ProviderPlaylistDetailPort<FakePlaylist, FakeCategory, FakeTrack> {
+    private class PlaylistPort : ProviderPlaylistDetailPort<FakePlaylist, FakeCategory, FakeTrack, FakeQuery> {
         val mutations = mutableListOf<String>()
         val favoriteMutations = mutableListOf<Boolean>()
         var favoriteGate: CompletableDeferred<Unit>? = null
+        var recordedPlaybackCount = 0
+        val loadedQueries = mutableListOf<FakeQuery?>()
+        val playedSelections = mutableListOf<Pair<List<FakeTrack>, Int>>()
+        val playedAllSelections = mutableListOf<List<FakeTrack>>()
+        var pageProvider: (suspend (Int, FakeQuery?) -> ProviderPlaylistDetailPage<FakePlaylist, FakeTrack>)? = null
 
         override suspend fun loadPage(
             playlist: FakePlaylist,
             offset: Int,
-        ) = ProviderPlaylistDetailPage(
-            playlist = playlist,
-            tracks = listOf(FakeTrack("t1", "歌曲", playlist.providerId)),
-            nextOffset = 1,
-            hasMore = false,
-        )
+            query: FakeQuery?,
+        ): ProviderPlaylistDetailPage<FakePlaylist, FakeTrack> {
+            loadedQueries += query
+            return pageProvider?.invoke(offset, query) ?: ProviderPlaylistDetailPage(
+                playlist = playlist,
+                tracks = listOf(FakeTrack("t1", "歌曲", playlist.providerId)),
+                nextOffset = 1,
+                hasMore = false,
+            )
+        }
 
         override suspend fun removeTrack(playlist: FakePlaylist, track: FakeTrack) =
             ProviderDetailMutationResult(true, "已移除")
@@ -206,7 +258,9 @@ class ProviderDetailFeatureTest {
             favoriteGate?.await()
             return ProviderDetailMutationResult(true, if (favorite) "收藏成功" else "已取消收藏")
         }
-        override suspend fun recordPlayback(playlist: FakePlaylist) = Unit
+        override suspend fun recordPlayback(playlist: FakePlaylist) {
+            recordedPlaybackCount += 1
+        }
         override fun playlistId(playlist: FakePlaylist) = playlist.id
         override fun playlistTitle(playlist: FakePlaylist) = playlist.title
         override fun playlistProviderId(playlist: FakePlaylist) = playlist.providerId
@@ -221,8 +275,12 @@ class ProviderDetailFeatureTest {
             throwable.message ?: fallback
         override fun open(playlist: FakePlaylist, category: FakeCategory?) = Unit
         override fun close() = Unit
-        override fun playPlaylistTracks(tracks: List<FakeTrack>, index: Int, playlistId: String) = Unit
-        override fun playAllPlaylistTracks(tracks: List<FakeTrack>, playlistId: String) = Unit
+        override fun playPlaylistTracks(tracks: List<FakeTrack>, index: Int, playlistId: String) {
+            playedSelections += tracks to index
+        }
+        override fun playAllPlaylistTracks(tracks: List<FakeTrack>, playlistId: String) {
+            playedAllSelections += tracks
+        }
         override fun appendPlaylistTracks(playlistId: String, tracks: List<FakeTrack>) = Unit
         override fun onProviderMutation(providerId: String) {
             mutations += providerId

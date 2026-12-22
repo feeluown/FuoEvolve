@@ -52,10 +52,15 @@ internal class BilibiliContentRepository(
         else catalogDelegate.loadMoreFeatureTracks(feature)
 
     override suspend fun playlistDetail(playlist: ProviderPlaylist): ProviderPlaylistDetail = playlistDetailPage(playlist, 0, PROVIDER_PAGE_SIZE)
-    override suspend fun playlistDetailPage(playlist: ProviderPlaylist, offset: Int, limit: Int): ProviderPlaylistDetail = when {
+    override suspend fun playlistDetailPage(
+        playlist: ProviderPlaylist,
+        offset: Int,
+        limit: Int,
+        query: ProviderPlaylistTrackQuery,
+    ): ProviderPlaylistDetail = when {
         playlist.isBilibiliHistoryPlaylist() -> loadHistoryPlaylistDetail(playlist, offset, limit)
-        playlist.providerId == BILIBILI_PROVIDER_ID -> bilibili.playlistDetail(playlist, offset, limit)
-        else -> catalogDelegate.playlistDetailPage(playlist, offset, limit)
+        playlist.providerId == BILIBILI_PROVIDER_ID -> bilibili.playlistDetail(playlist, offset, limit, query)
+        else -> catalogDelegate.playlistDetailPage(playlist, offset, limit, query)
     }
     override suspend fun playlistTracks(playlist: ProviderPlaylist): List<MusicTrack> = when {
         playlist.isBilibiliHistoryPlaylist() -> loadHistoryPlaylistDetail(playlist, 0, PROVIDER_PAGE_SIZE).tracks

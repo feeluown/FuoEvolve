@@ -76,6 +76,7 @@ interface ProviderPlaylistDetailController {
     fun close()
     fun refresh()
     fun loadMore()
+    fun updateQuery(query: ProviderPlaylistTrackQuery)
     fun prefetchIfNeeded(visibleIndex: Int)
     fun play(index: Int)
     fun playAll()
@@ -241,7 +242,7 @@ private class BoundProviderFeatureDetailController(
 }
 
 private class BoundProviderPlaylistDetailController(
-    private val owner: CorePlaylistOwner<ProviderPlaylist, ProviderFeatureCategory, MusicTrack>,
+    private val owner: CorePlaylistOwner<ProviderPlaylist, ProviderFeatureCategory, MusicTrack, ProviderPlaylistTrackQuery>,
 ) : ProviderPlaylistDetailController {
     override val uiState = owner.state.mapState(CorePlaylistState<ProviderPlaylist, ProviderFeatureCategory, MusicTrack>::toUiState)
     override fun open(playlist: ProviderPlaylist, category: ProviderFeatureCategory?) = owner.open(playlist, category)
@@ -249,6 +250,7 @@ private class BoundProviderPlaylistDetailController(
     override fun close() = owner.close()
     override fun refresh() = owner.refresh()
     override fun loadMore() = owner.loadMore()
+    override fun updateQuery(query: ProviderPlaylistTrackQuery) = owner.updateQuery(query)
     override fun prefetchIfNeeded(visibleIndex: Int) = owner.prefetchIfNeeded(visibleIndex)
     override fun play(index: Int) = owner.play(index)
     override fun playAll() = owner.playAll()
@@ -333,9 +335,17 @@ private class BoundProviderPlaylistDetailPort(
     private val navigator: AppNavigator,
     private val onProviderMutation: (String) -> Unit,
     private val nowMillis: () -> Long,
-) : CorePlaylistPort<ProviderPlaylist, ProviderFeatureCategory, MusicTrack> {
-    override suspend fun loadPage(playlist: ProviderPlaylist, offset: Int): CorePlaylistPage<ProviderPlaylist, MusicTrack> {
-        val detail = providerRepository.playlistDetailPage(playlist, offset)
+) : CorePlaylistPort<ProviderPlaylist, ProviderFeatureCategory, MusicTrack, ProviderPlaylistTrackQuery> {
+    override suspend fun loadPage(
+        playlist: ProviderPlaylist,
+        offset: Int,
+        query: ProviderPlaylistTrackQuery?,
+    ): CorePlaylistPage<ProviderPlaylist, MusicTrack> {
+        val detail = providerRepository.playlistDetailPage(
+            playlist,
+            offset,
+            query = query ?: ProviderPlaylistTrackQuery(),
+        )
         return CorePlaylistPage(
             playlist = detail.playlist,
             tracks = detail.tracks,

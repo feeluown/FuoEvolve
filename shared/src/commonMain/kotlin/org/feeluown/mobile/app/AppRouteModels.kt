@@ -69,6 +69,8 @@ data class NavigationPlaylist(
     val canAddTracks: Boolean? = null,
     val canRemoveTracks: Boolean? = null,
     val canDelete: Boolean? = null,
+    val canSearchTracks: Boolean = false,
+    val trackSortOptions: List<ProviderPlaylistTrackSort> = emptyList(),
 )
 
 @Serializable
@@ -210,6 +212,8 @@ fun ProviderPlaylist.toNavigationPlaylist(): NavigationPlaylist = NavigationPlay
     canAddTracks = canAddTracks,
     canRemoveTracks = canRemoveTracks,
     canDelete = canDelete,
+    canSearchTracks = canSearchTracks,
+    trackSortOptions = trackSortOptions,
 )
 
 fun NavigationPlaylist.toProviderPlaylist(): ProviderPlaylist = ProviderPlaylist(
@@ -227,6 +231,8 @@ fun NavigationPlaylist.toProviderPlaylist(): ProviderPlaylist = ProviderPlaylist
     canAddTracks = canAddTracks,
     canRemoveTracks = canRemoveTracks,
     canDelete = canDelete,
+    canSearchTracks = canSearchTracks,
+    trackSortOptions = trackSortOptions,
 )
 
 fun NavigationMediaItem.toProviderMediaItem(): ProviderMediaItem = ProviderMediaItem(
