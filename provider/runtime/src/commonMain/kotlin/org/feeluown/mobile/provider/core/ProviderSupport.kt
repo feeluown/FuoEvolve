@@ -28,6 +28,7 @@ import org.feeluown.mobile.ProviderMediaItemDetail
 import org.feeluown.mobile.ProviderMutationResult
 import org.feeluown.mobile.ProviderPlaylist
 import org.feeluown.mobile.ProviderPlaylistDetail
+import org.feeluown.mobile.ProviderPlaylistTrackQuery
 import org.feeluown.mobile.ProviderResourceState
 import org.feeluown.mobile.ProviderSearchResults
 import org.feeluown.mobile.ProviderVideo
@@ -448,6 +449,12 @@ interface KotlinMusicProvider {
     suspend fun loadFeature(feature: ProviderFeature, offset: Int, limit: Int): ProviderContentSection
     suspend fun playlistTracks(playlist: ProviderPlaylist): List<MusicTrack>
     suspend fun playlistDetail(playlist: ProviderPlaylist, offset: Int, limit: Int): ProviderPlaylistDetail
+    suspend fun playlistDetail(
+        playlist: ProviderPlaylist,
+        offset: Int,
+        limit: Int,
+        query: ProviderPlaylistTrackQuery,
+    ): ProviderPlaylistDetail = playlistDetail(playlist, offset, limit)
     suspend fun playlistOperationTargets(track: MusicTrack): List<ProviderPlaylist>
     suspend fun addTrackToPlaylist(playlist: ProviderPlaylist, track: MusicTrack): ProviderMutationResult
     suspend fun removeTrackFromPlaylist(playlist: ProviderPlaylist, track: MusicTrack): ProviderMutationResult

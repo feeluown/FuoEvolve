@@ -7,6 +7,7 @@ import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.feeluown.mobile.provider.bilibili.BilibiliProvider
@@ -35,6 +36,58 @@ class BilibiliProviderTest {
         val track = provider.search("ハルジオン YOASOBI").tracks.single()
 
         assertEquals(listOf("YOASOBI", "ハルジオン", "翻唱"), track.providerTags)
+        client.close()
+    }
+
+    @Test
+    fun bilibiliPlaylistDetailForwardsServerSearchAndSortQuery() = runTest {
+        val requestedParams = mutableMapOf<String, String>()
+        val client = ProviderHttpClient(
+            HttpClient(MockEngine) {
+                engine {
+                    addHandler { request ->
+                        assertEquals("/x/v3/fav/resource/list", request.url.encodedPath)
+                        request.url.parameters.entries().forEach { (key, values) ->
+                            requestedParams[key] = values.firstOrNull().orEmpty()
+                        }
+                        respond(
+                            """{"code":0,"data":{"info":{"id":10001,"mid":12345,"title":"我的收藏","media_count":2},"medias":[{"bvid":"BVquery","title":"搜索结果","cover":"//example.test/v.jpg","duration":120,"upper":{"name":"UP"}}],"has_more":false}}""",
+                        )
+                    }
+                }
+            },
+        )
+        val provider = BilibiliProvider(client, InMemoryProviderCredentialStore())
+        val playlist = ProviderPlaylist(
+            id = "playlist:bilibili:10001",
+            title = "我的收藏",
+            providerId = "bilibili",
+            providerName = "哔哩哔哩",
+            canSearchTracks = true,
+            trackSortOptions = listOf(
+                ProviderPlaylistTrackSort.AddedTime,
+                ProviderPlaylistTrackSort.PlayCount,
+                ProviderPlaylistTrackSort.PublishedTime,
+            ),
+        )
+
+        val detail = provider.playlistDetail(
+            playlist,
+            0,
+            20,
+            ProviderPlaylistTrackQuery(
+                keyword = "海贼王",
+                sort = ProviderPlaylistTrackSort.PlayCount,
+            ),
+        )
+
+        assertEquals("海贼王", requestedParams["keyword"])
+        assertEquals("view", requestedParams["order"])
+        assertEquals("1", requestedParams["pn"])
+        assertEquals("20", requestedParams["ps"])
+        assertEquals("搜索结果", detail.tracks.single().title)
+        assertTrue(detail.playlist.canSearchTracks)
+        assertFalse(detail.tracksHasMore)
         client.close()
     }
 

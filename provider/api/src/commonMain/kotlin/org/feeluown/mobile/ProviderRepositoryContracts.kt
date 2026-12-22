@@ -110,6 +110,7 @@ interface ProviderCatalogRepository {
         playlist: ProviderPlaylist,
         offset: Int,
         limit: Int = PROVIDER_PAGE_SIZE,
+        query: ProviderPlaylistTrackQuery = ProviderPlaylistTrackQuery(),
     ): ProviderPlaylistDetail = playlistDetail(playlist)
 
     suspend fun playlistTracks(playlist: ProviderPlaylist): List<MusicTrack>

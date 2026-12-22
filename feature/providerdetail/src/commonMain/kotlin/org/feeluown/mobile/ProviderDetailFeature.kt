@@ -1,5 +1,6 @@
 package org.feeluown.mobile.feature.providerdetail
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -243,8 +244,12 @@ data class ProviderPlaylistDetailFeatureState<Playlist, Category, Track>(
     val errorMessage: String? = null,
 )
 
-interface ProviderPlaylistDetailPort<Playlist, Category, Track> {
-    suspend fun loadPage(playlist: Playlist, offset: Int): ProviderPlaylistDetailPage<Playlist, Track>
+interface ProviderPlaylistDetailPort<Playlist, Category, Track, Query> {
+    suspend fun loadPage(
+        playlist: Playlist,
+        offset: Int,
+        query: Query? = null,
+    ): ProviderPlaylistDetailPage<Playlist, Track>
     suspend fun removeTrack(playlist: Playlist, track: Track): ProviderDetailMutationResult
     suspend fun deletePlaylist(playlist: Playlist): ProviderDetailMutationResult
     suspend fun loadFavoriteState(playlist: Playlist): ProviderDetailFavoriteState = ProviderDetailFavoriteState()
@@ -270,10 +275,11 @@ interface ProviderPlaylistDetailPort<Playlist, Category, Track> {
     fun onProviderMutation(providerId: String)
 }
 
-interface ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track> {
+interface ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track, Query> {
     val state: StateFlow<ProviderPlaylistDetailFeatureState<Playlist, Category, Track>>
     fun open(playlist: Playlist, category: Category? = null)
     fun activate(playlist: Playlist, category: Category? = null)
+    fun updateQuery(query: Query)
     fun close()
     fun refresh()
     fun loadMore()
@@ -288,22 +294,23 @@ interface ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track> {
     fun toggleFavorite()
 }
 
-fun <Playlist, Category, Track> createProviderPlaylistDetailFeatureOwner(
-    port: ProviderPlaylistDetailPort<Playlist, Category, Track>,
+fun <Playlist, Category, Track, Query> createProviderPlaylistDetailFeatureOwner(
+    port: ProviderPlaylistDetailPort<Playlist, Category, Track, Query>,
     scope: CoroutineScope,
-): ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track> =
+): ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track, Query> =
     DefaultProviderPlaylistDetailFeatureOwner(port, scope)
 
-private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Track>(
-    private val port: ProviderPlaylistDetailPort<Playlist, Category, Track>,
+private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Track, Query>(
+    private val port: ProviderPlaylistDetailPort<Playlist, Category, Track, Query>,
     private val scope: CoroutineScope,
-) : ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track> {
+) : ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track, Query> {
     private val mutableState = MutableStateFlow(ProviderPlaylistDetailFeatureState<Playlist, Category, Track>())
     override val state: StateFlow<ProviderPlaylistDetailFeatureState<Playlist, Category, Track>> = mutableState.asStateFlow()
     private var loadJob: Job? = null
     private var playbackPaginationJob: Job? = null
     private var favoriteStateJob: Job? = null
     private var favoriteMutationJob: Job? = null
+    private var activeQuery: Query? = null
 
     override fun open(playlist: Playlist, category: Category?) {
         port.open(playlist, category)
@@ -312,11 +319,22 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
 
     override fun activate(playlist: Playlist, category: Category?) {
         val current = state.value
-        if (current.playlist?.let(port::playlistId) == port.playlistId(playlist) &&
+        val samePlaylist = current.playlist?.let(port::playlistId) == port.playlistId(playlist)
+        if (samePlaylist &&
             current.category == category &&
             (current.tracks.isNotEmpty() || current.isLoading)
         ) return
+        if (!samePlaylist || current.category != category) activeQuery = null
         load(playlist, category, reset = true)
+    }
+
+    override fun updateQuery(query: Query) {
+        val current = state.value
+        val playlist = current.playlist ?: return
+        if (activeQuery == query) return
+        activeQuery = query
+        playbackPaginationJob?.cancel()
+        load(playlist, current.category, reset = true)
     }
 
     override fun close() {
@@ -324,6 +342,7 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
         playbackPaginationJob?.cancel()
         favoriteStateJob?.cancel()
         favoriteMutationJob?.cancel()
+        activeQuery = null
         mutableState.value = ProviderPlaylistDetailFeatureState()
         port.close()
     }
@@ -488,6 +507,7 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
 
     private fun load(playlist: Playlist, category: Category?, reset: Boolean) {
         if (reset) loadJob?.cancel()
+        val query = activeQuery
         loadJob = scope.launch {
             val before = state.value
             val offset = if (reset) 0 else before.nextOffset
@@ -511,29 +531,31 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
             } else {
                 before.copy(isLoading = true, errorMessage = null)
             }
-            runCatching {
-                withTimeout(DETAIL_TIMEOUT_MS) { port.loadPage(playlist, offset) }
-            }.onSuccess { page ->
-                if (state.value.playlist?.let(port::playlistId) != port.playlistId(playlist)) return@onSuccess
-                val tracks = if (reset) page.tracks else mergeById(state.value.tracks, page.tracks, port::trackId)
-                mutableState.value = state.value.copy(
-                    playlist = page.playlist,
-                    tracks = tracks,
-                    nextOffset = page.nextOffset,
-                    hasMore = page.hasMore,
-                    isLoading = false,
-                    message = if (tracks.isEmpty()) "歌单暂无歌曲" else "${port.playlistTitle(page.playlist)} · ${tracks.size} 首",
-                    errorMessage = null,
-                )
-                refreshFavoriteState(page.playlist)
-            }.onFailure { throwable ->
+            val page = try {
+                withTimeout(DETAIL_TIMEOUT_MS) { port.loadPage(playlist, offset, query) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (throwable: Throwable) {
                 if (state.value.playlist?.let(port::playlistId) == port.playlistId(playlist)) {
                     mutableState.value = state.value.copy(
                         isLoading = false,
                         errorMessage = port.errorMessage(throwable, "加载失败", port.playlistProviderId(playlist)),
                     )
                 }
+                return@launch
             }
+            if (state.value.playlist?.let(port::playlistId) != port.playlistId(playlist)) return@launch
+            val tracks = if (reset) page.tracks else mergeById(state.value.tracks, page.tracks, port::trackId)
+            mutableState.value = state.value.copy(
+                playlist = page.playlist,
+                tracks = tracks,
+                nextOffset = page.nextOffset,
+                hasMore = page.hasMore,
+                isLoading = false,
+                message = if (tracks.isEmpty()) "歌单暂无歌曲" else "${port.playlistTitle(page.playlist)} · ${tracks.size} 首",
+                errorMessage = null,
+            )
+            refreshFavoriteState(page.playlist)
         }
     }
 
@@ -554,13 +576,14 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
     private fun startPlaybackPagination(playlist: Playlist) {
         playbackPaginationJob?.cancel()
         if (!state.value.hasMore) return
+        val query = activeQuery
         playbackPaginationJob = scope.launch {
             while (state.value.playlist?.let(port::playlistId) == port.playlistId(playlist) && state.value.hasMore) {
                 delay(PLAYLIST_BACKGROUND_PAGE_INTERVAL_MS)
                 val before = state.value
                 val offset = before.nextOffset
                 val page = runCatching {
-                    withTimeout(DETAIL_TIMEOUT_MS) { port.loadPage(playlist, offset) }
+                    withTimeout(DETAIL_TIMEOUT_MS) { port.loadPage(playlist, offset, query) }
                 }.getOrElse { return@launch }
                 if (state.value.playlist?.let(port::playlistId) != port.playlistId(playlist)) return@launch
                 val existingIds = before.tracks.mapTo(mutableSetOf(), port::trackId)

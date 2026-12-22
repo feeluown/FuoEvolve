@@ -5,6 +5,7 @@ import org.feeluown.mobile.ProviderContentType
 import org.feeluown.mobile.ProviderFeature
 import org.feeluown.mobile.ProviderFeatureCategory
 import org.feeluown.mobile.ProviderInfo
+import org.feeluown.mobile.ProviderPlaylistTrackSort
 
 internal object BilibiliProviderDefinition {
     const val ID = "bilibili"
@@ -12,6 +13,11 @@ internal object BilibiliProviderDefinition {
     const val BASE = "https://api.bilibili.com"
     const val COLLECTION_PREFIX = "collection_"
     const val MAX_FAVORITE_PAGE_SIZE = 20
+    val PLAYLIST_TRACK_SORT_OPTIONS = listOf(
+        ProviderPlaylistTrackSort.AddedTime,
+        ProviderPlaylistTrackSort.PlayCount,
+        ProviderPlaylistTrackSort.PublishedTime,
+    )
     const val AUDIO_LOW_MAX_BANDWIDTH = 120_000L
     const val AUDIO_STANDARD_MAX_BANDWIDTH = 256_000L
     const val MEDIA_USER_AGENT =

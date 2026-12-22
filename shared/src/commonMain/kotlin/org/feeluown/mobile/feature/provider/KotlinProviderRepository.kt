@@ -264,7 +264,8 @@ class KotlinProviderRepository :
         playlist: ProviderPlaylist,
         offset: Int,
         limit: Int,
-    ): ProviderPlaylistDetail = requireProvider(playlist.providerId).playlistDetail(playlist, offset, limit)
+        query: ProviderPlaylistTrackQuery,
+    ): ProviderPlaylistDetail = requireProvider(playlist.providerId).playlistDetail(playlist, offset, limit, query)
 
     override suspend fun playlistTracks(playlist: ProviderPlaylist): List<MusicTrack> =
         requireProvider(playlist.providerId).playlistTracks(playlist)

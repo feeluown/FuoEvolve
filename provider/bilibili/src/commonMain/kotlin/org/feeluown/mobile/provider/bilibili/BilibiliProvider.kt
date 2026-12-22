@@ -13,6 +13,8 @@ import org.feeluown.mobile.ProviderFeature
 import org.feeluown.mobile.ProviderMutationResult
 import org.feeluown.mobile.ProviderPlaylist
 import org.feeluown.mobile.ProviderPlaylistDetail
+import org.feeluown.mobile.ProviderPlaylistTrackQuery
+import org.feeluown.mobile.ProviderPlaylistTrackSort
 import org.feeluown.mobile.ProviderSearchResults
 import org.feeluown.mobile.ProviderVideo
 import org.feeluown.mobile.VideoPlaybackPayload
@@ -312,12 +314,31 @@ class BilibiliProvider(
         return ProviderContentSection(feature, tracks = tracks, nextOffset = offset + tracks.size, hasMore = tracks.size == limit)
     }
 
-    override suspend fun playlistDetail(playlist: ProviderPlaylist, offset: Int, limit: Int): ProviderPlaylistDetail {
+    override suspend fun playlistDetail(playlist: ProviderPlaylist, offset: Int, limit: Int): ProviderPlaylistDetail =
+        playlistDetail(playlist, offset, limit, ProviderPlaylistTrackQuery())
+
+    override suspend fun playlistDetail(
+        playlist: ProviderPlaylist,
+        offset: Int,
+        limit: Int,
+        query: ProviderPlaylistTrackQuery,
+    ): ProviderPlaylistDetail {
         val (_, encodedId) = splitResourceId(playlist.id, "playlist")
         val isCollection = encodedId.startsWith(COLLECTION_PREFIX)
         val resourceId = encodedId.removePrefix(COLLECTION_PREFIX)
         val pageSize = limit.coerceIn(1, MAX_FAVORITE_PAGE_SIZE)
         val pageNumber = offset / pageSize + 1
+        // Bilibili only documents keyword/order support for favorite folders
+        // (/x/v3/fav/resource/list). Collection items use a different endpoint
+        // that only accepts season_id/pn/ps, so keep their original order.
+        val keyword = if (isCollection) "" else query.keyword.trim()
+        val order = if (isCollection) "mtime" else when (query.sort) {
+            ProviderPlaylistTrackSort.Default,
+            ProviderPlaylistTrackSort.AddedTime,
+            -> "mtime"
+            ProviderPlaylistTrackSort.PlayCount -> "view"
+            ProviderPlaylistTrackSort.PublishedTime -> "pubtime"
+        }
         val root = http.getText(
             providerId = ID,
             url = if (isCollection) {
@@ -327,10 +348,6 @@ class BilibiliProvider(
                         "season_id" to resourceId,
                         "pn" to pageNumber.toString(),
                         "ps" to pageSize.toString(),
-                        "keyword" to "",
-                        "order" to "mtime",
-                        "type" to "0",
-                        "tid" to "0",
                         "platform" to "web",
                     ),
                 )
@@ -341,8 +358,8 @@ class BilibiliProvider(
                         "media_id" to resourceId,
                         "pn" to pageNumber.toString(),
                         "ps" to pageSize.toString(),
-                        "keyword" to "",
-                        "order" to "mtime",
+                        "keyword" to keyword,
+                        "order" to order,
                         "type" to "0",
                         "tid" to "0",
                         "platform" to "web",
@@ -350,7 +367,7 @@ class BilibiliProvider(
                 )
             },
             headers = headers(),
-            cacheKey = "bilibili:${if (isCollection) "collection" else "favorite"}:$resourceId:$pageNumber:$pageSize",
+            cacheKey = "bilibili:${if (isCollection) "collection" else "favorite"}:$resourceId:$pageNumber:$pageSize:$order:$keyword",
             cachePolicy = ProviderCachePolicies.detail,
         ).value.let { providerJson.parseToJsonElement(it).asObject() }
         val data = root.obj("data") ?: return ProviderPlaylistDetail(playlist)
@@ -363,11 +380,15 @@ class BilibiliProvider(
         val tracks = medias.mapNotNull { searchItemToTrack(it.asObject()) }
         val total = actualPlaylist.trackCount ?: playlist.trackCount
         val nextOffset = offset + medias.size
+        val hasMore = medias.isNotEmpty() && when {
+            keyword.isNotBlank() -> data.boolean("has_more")
+            else -> data.boolean("has_more") || (total != null && nextOffset < total)
+        }
         return ProviderPlaylistDetail(
             playlist = actualPlaylist,
             tracks = tracks,
             tracksNextOffset = nextOffset,
-            tracksHasMore = medias.isNotEmpty() && (data.boolean("has_more") || (total != null && nextOffset < total)),
+            tracksHasMore = hasMore,
         )
     }
 
@@ -574,6 +595,7 @@ class BilibiliProvider(
         val identifier = if (isCollection) "$COLLECTION_PREFIX$rawIdentifier" else rawIdentifier
         val title = stringOrNull("title") ?: return null
         val ownerMid = stringOrNull("mid") ?: obj("upper")?.stringOrNull("mid")
+        val supportsFavoriteTrackQuery = !isCollection
         return playlist(
             identifier = identifier,
             title = title,
@@ -582,6 +604,9 @@ class BilibiliProvider(
             playCount = obj("cnt_info")?.long("play"),
             trackCount = int("media_count"),
             providerUrl = ownerMid?.let { "https://space.bilibili.com/$it/favlist?fid=$rawIdentifier" },
+        ).copy(
+            canSearchTracks = supportsFavoriteTrackQuery,
+            trackSortOptions = if (supportsFavoriteTrackQuery) BilibiliProviderDefinition.PLAYLIST_TRACK_SORT_OPTIONS else emptyList(),
         )
     }
 

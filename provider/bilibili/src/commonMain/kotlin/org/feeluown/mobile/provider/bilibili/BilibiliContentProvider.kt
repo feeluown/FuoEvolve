@@ -19,6 +19,7 @@ import org.feeluown.mobile.ProviderMediaItemType
 import org.feeluown.mobile.ProviderMutationResult
 import org.feeluown.mobile.ProviderPlaylist
 import org.feeluown.mobile.ProviderPlaylistDetail
+import org.feeluown.mobile.ProviderPlaylistTrackQuery
 import org.feeluown.mobile.TrackSourceType
 import org.feeluown.mobile.provider.core.KotlinMusicProvider
 import org.feeluown.mobile.provider.core.ProviderCredentialStore
@@ -99,6 +100,20 @@ class BilibiliContentProvider(
             identifier == WATCH_LATER_PLAYLIST -> loadWatchLaterDetail(playlist, offset, limit)
             identifier.startsWith(WEEKLY_PREFIX) -> loadWeeklyDetail(playlist, identifier.removePrefix(WEEKLY_PREFIX), offset, limit)
             else -> delegate.playlistDetail(playlist, offset, limit)
+        }
+    }
+
+    override suspend fun playlistDetail(
+        playlist: ProviderPlaylist,
+        offset: Int,
+        limit: Int,
+        query: ProviderPlaylistTrackQuery,
+    ): ProviderPlaylistDetail {
+        val identifier = splitResourceId(playlist.id, "playlist").second
+        return when {
+            identifier == WATCH_LATER_PLAYLIST ||
+                identifier.startsWith(WEEKLY_PREFIX) -> playlistDetail(playlist, offset, limit)
+            else -> delegate.playlistDetail(playlist, offset, limit, query)
         }
     }
 

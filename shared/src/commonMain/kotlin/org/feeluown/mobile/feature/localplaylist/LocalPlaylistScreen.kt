@@ -72,6 +72,12 @@ fun LocalPlaylistScreen(
         )
     }
     var showDeleteDialog by remember(displayPlaylist.id) { mutableStateOf(false) }
+    var searchQuery by remember(displayPlaylist.id) { mutableStateOf("") }
+    var sortOption by remember(displayPlaylist.id) { mutableStateOf(PlaylistTrackSortOption.Original) }
+    val visibleTracks = remember(uiState.selectedTracks, searchQuery, sortOption) {
+        filterAndSortPlaylistTracks(uiState.selectedTracks, searchQuery, sortOption)
+    }
+    val isFilteringOrSorting = searchQuery.isNotBlank() || sortOption != PlaylistTrackSortOption.Original
 
     Scaffold(
         topBar = {
@@ -132,15 +138,15 @@ fun LocalPlaylistScreen(
                     action = {
                         PlayAllButton(
                             onClick = {
-                                if (uiState.selectedTracks.isNotEmpty()) {
+                                if (visibleTracks.isNotEmpty()) {
                                     playbackQueue.playAllPlaylistTracks(
-                                        uiState.selectedTracks,
+                                        visibleTracks,
                                         displayPlaylist.id,
                                         listeningContext,
                                     )
                                 }
                             },
-                            enabled = uiState.selectedTracks.isNotEmpty(),
+                            enabled = visibleTracks.isNotEmpty(),
                         )
                     },
                 )
@@ -148,6 +154,18 @@ fun LocalPlaylistScreen(
             content = {
                 LoadingIndicator(uiState.isLoading)
                 uiState.selectedError?.let { ProviderContentMessage(it) }
+                if (uiState.selectedTracks.isNotEmpty()) {
+                    PlaylistTrackSearchSortBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        sortOption = sortOption,
+                        onSortOptionChange = { sortOption = it },
+                        defaultOrderLabel = "添加顺序",
+                        visibleCount = visibleTracks.size,
+                        totalCount = uiState.selectedTracks.size,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = FuoSpacing.sm),
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(FuoSpacing.xs),
@@ -157,14 +175,23 @@ fun LocalPlaylistScreen(
                     } else if (uiState.selectedTracks.isNotEmpty()) {
                         item(key = "playlist-tracks-heading") {
                             Text(
-                                text = "歌曲 · ${uiState.selectedTracks.size} 首",
+                                text = if (isFilteringOrSorting) {
+                                    "歌曲 · 显示 ${visibleTracks.size} / ${uiState.selectedTracks.size} 首"
+                                } else {
+                                    "歌曲 · ${uiState.selectedTracks.size} 首"
+                                },
                                 modifier = Modifier.padding(vertical = FuoSpacing.sm),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
+                        if (visibleTracks.isEmpty()) {
+                            item(key = "playlist-search-empty") {
+                                ProviderContentMessage("没有匹配的歌曲")
+                            }
+                        }
                         itemsIndexed(
-                            uiState.selectedTracks,
+                            visibleTracks,
                             key = { _, track -> track.id },
                         ) { index, track ->
                             TrackRow(
@@ -172,7 +199,7 @@ fun LocalPlaylistScreen(
                                 downloadState = downloads.downloadStates[track.id],
                                 onClick = {
                                     playbackQueue.playPlaylistTracks(
-                                        uiState.selectedTracks,
+                                        visibleTracks,
                                         index,
                                         displayPlaylist.id,
                                         listeningContext,

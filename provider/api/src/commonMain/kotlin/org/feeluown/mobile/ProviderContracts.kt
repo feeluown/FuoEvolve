@@ -100,6 +100,25 @@ data class ProviderFeature(
     val requiresLogin: Boolean,
 )
 
+@Serializable
+enum class ProviderPlaylistTrackSort {
+    Default,
+
+    /** Playlist folder add order, e.g. Bilibili favorite `order=mtime`. */
+    AddedTime,
+
+    /** Most played items first, e.g. Bilibili favorite `order=view`. */
+    PlayCount,
+
+    /** Latest published items first, e.g. Bilibili favorite `order=pubtime`. */
+    PublishedTime,
+}
+
+data class ProviderPlaylistTrackQuery(
+    val keyword: String = "",
+    val sort: ProviderPlaylistTrackSort = ProviderPlaylistTrackSort.Default,
+)
+
 data class ProviderPlaylist(
     val id: String,
     val title: String,
@@ -115,6 +134,10 @@ data class ProviderPlaylist(
     val canAddTracks: Boolean? = null,
     val canRemoveTracks: Boolean? = null,
     val canDelete: Boolean? = null,
+    /** Whether the provider exposes server-side keyword search for this playlist. */
+    val canSearchTracks: Boolean = false,
+    /** Provider-native in-playlist sort modes; empty when the provider has no such API. */
+    val trackSortOptions: List<ProviderPlaylistTrackSort> = emptyList(),
 )
 
 typealias ProviderMediaItemType = MediaRefType

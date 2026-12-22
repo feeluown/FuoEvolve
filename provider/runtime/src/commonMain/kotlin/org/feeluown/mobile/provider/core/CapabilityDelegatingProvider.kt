@@ -13,6 +13,7 @@ import org.feeluown.mobile.ProviderMediaItemDetail
 import org.feeluown.mobile.ProviderMutationResult
 import org.feeluown.mobile.ProviderPlaylist
 import org.feeluown.mobile.ProviderPlaylistDetail
+import org.feeluown.mobile.ProviderPlaylistTrackQuery
 import org.feeluown.mobile.ProviderResourceState
 import org.feeluown.mobile.ProviderSearchResults
 import org.feeluown.mobile.ProviderVideo
@@ -87,6 +88,12 @@ class CapabilityDelegatingProvider(
         offset: Int,
         limit: Int,
     ): ProviderPlaylistDetail = content.playlistDetail(playlist, offset, limit)
+    override suspend fun playlistDetail(
+        playlist: ProviderPlaylist,
+        offset: Int,
+        limit: Int,
+        query: ProviderPlaylistTrackQuery,
+    ): ProviderPlaylistDetail = content.playlistDetail(playlist, offset, limit, query)
     override suspend fun mediaItemTracks(item: MediaRef): List<MusicTrack> = content.mediaItemTracks(item)
     override suspend fun mediaItemDetail(
         item: MediaRef,
