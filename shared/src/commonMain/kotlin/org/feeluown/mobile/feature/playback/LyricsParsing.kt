@@ -19,6 +19,7 @@ private data class RawLyricLine(
     val timeMs: Long,
     val text: String,
     val order: Int,
+    val words: List<LyricWord>? = null,
 )
 
 private data class SecondaryAlignmentScore(
@@ -277,15 +278,23 @@ fun parseLrc(raw: String?): List<LyricLine> {
     val parsedLines = mutableListOf<RawLyricLine>()
     raw.lines().forEachIndexed { order, line ->
         val matches = lrcTimeRegex.findAll(line).toList()
-        val text = line.replace(lrcTimeRegex, "").trim()
+        val enhancedMatches = enhancedLrcTimeRegex.findAll(line).toList()
+        val words = parseEnhancedLrcWords(line, enhancedMatches)
+        val text = line
+            .replace(lrcTimeRegex, "")
+            .replace(enhancedLrcTimeRegex, "")
+            .trim()
         if (text.isBlank()) return@forEachIndexed
         if (matches.isEmpty()) {
-            if (!lrcMetadataRegex.matches(line.trim())) {
+            if (enhancedMatches.isNotEmpty()) {
+                val timeMs = parseLrcTime(enhancedMatches.first().groupValues[1])
+                parsedLines += RawLyricLine(timeMs, text, order, words)
+            } else if (!lrcMetadataRegex.matches(line.trim())) {
                 parsedLines += RawLyricLine(Long.MAX_VALUE, text, order)
             }
         } else {
             matches.forEach { match ->
-                parsedLines += RawLyricLine(parseLrcTime(match.groupValues[1]), text, order)
+                parsedLines += RawLyricLine(parseLrcTime(match.groupValues[1]), text, order, words)
             }
         }
     }
@@ -303,9 +312,16 @@ fun parseLrc(raw: String?): List<LyricLine> {
             ) {
                 val original = sameTimeLines[0]
                 val translation = sameTimeLines[1].text.takeIf { it != original.text }
-                listOf(LyricLine(original.timeMs, original.text, translation))
+                listOf(
+                    LyricLine(
+                        timeMs = original.timeMs,
+                        text = original.text,
+                        translation = translation,
+                        words = original.words,
+                    ),
+                )
             } else {
-                sameTimeLines.map { LyricLine(it.timeMs, it.text) }
+                sameTimeLines.map { LyricLine(it.timeMs, it.text, words = it.words) }
             }
         }
     val untimedLines = parsedLines
@@ -313,6 +329,30 @@ fun parseLrc(raw: String?): List<LyricLine> {
         .sortedBy { it.order }
         .map { LyricLine(it.timeMs, it.text) }
     return mergedLines + untimedLines
+}
+
+private fun parseEnhancedLrcWords(
+    line: String,
+    matches: List<MatchResult>,
+): List<LyricWord>? {
+    if (matches.isEmpty()) return null
+    val words = buildList {
+        matches.forEachIndexed { index, match ->
+            val nextMatch = matches.getOrNull(index + 1)
+            val textEnd = nextMatch?.range?.first ?: line.length
+            val textStart = match.range.last + 1
+            if (textStart > textEnd || textEnd > line.length) return@forEachIndexed
+            val wordText = line.substring(textStart, textEnd)
+            if (wordText.isBlank()) return@forEachIndexed
+            val startMs = parseLrcTime(match.groupValues[1])
+            val durationMs = nextMatch
+                ?.let { parseLrcTime(it.groupValues[1]) - startMs }
+                ?.coerceAtLeast(0L)
+                ?: 0L
+            add(LyricWord(startMs, durationMs, wordText))
+        }
+    }
+    return words.takeIf { it.isNotEmpty() }
 }
 
 fun parseLrcTime(value: String): Long {
@@ -365,6 +405,7 @@ fun karaokeFillProgress(
 }
 
 val lrcTimeRegex = Regex("""\[(\d{1,3}:\d{1,2}(?:\.\d{1,3})?)]""")
+val enhancedLrcTimeRegex = Regex("""<(\d{1,3}:\d{1,2}(?:\.\d{1,3})?)>""")
 val lrcMetadataRegex = Regex("""^\[[A-Za-z]+:.*]$""")
 val yrcLineHeaderRegex = Regex("""^\[(\d+),(\d+)]""")
 val yrcWordRegex = Regex("""\((\d+),(\d+),\d+\)([^(]*)""")
