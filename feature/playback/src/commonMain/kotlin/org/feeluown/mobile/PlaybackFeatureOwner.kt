@@ -7,6 +7,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
@@ -205,7 +207,7 @@ private class DefaultPlaybackFeatureOwner(
         sleepTimer = sleepTimerOwner,
         fallbackPlaybackParts = { playbackParts },
         fallbackCurrentPartIndex = { currentPartIndex },
-        autoAdvance = queueOwner::next,
+        autoAdvance = queueOwner::advanceAfterEnd,
     )
 
     override val transport: PlaybackTransportCoordinator = queueOwner
@@ -241,6 +243,12 @@ private class DefaultPlaybackFeatureOwner(
                     }
                 }
             }
+        }
+        scope.launch {
+            queueState.state
+                .map { it.repeatMode == RepeatMode.SINGLE }
+                .distinctUntilChanged()
+                .collect(playbackEngine::setSingleTrackRepeatEnabled)
         }
         scope.launch {
             playbackEngine.state.collect(::onEngineState)

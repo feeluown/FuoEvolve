@@ -87,6 +87,18 @@ class PlaybackRuntimeTransportCapabilitiesTest {
     }
 
     @Test
+    fun singleRepeatDoesNotAdvertiseManualNavigationAtQueueEdges() {
+        val first = track("first")
+        val last = track("last")
+        val queue = PlaybackQueueState(mainQueue = listOf(first, last), mainQueueIndex = 0, repeatMode = RepeatMode.SINGLE)
+
+        assertTrue(playbackRuntimeCanGoNext(PlaybackState(currentTrack = first), queue))
+        assertFalse(playbackRuntimeCanGoPrevious(PlaybackState(currentTrack = first), queue))
+        assertFalse(playbackRuntimeCanGoNext(PlaybackState(currentTrack = last), queue.copy(mainQueueIndex = 1)))
+        assertTrue(playbackRuntimeCanGoPrevious(PlaybackState(currentTrack = last), queue.copy(mainQueueIndex = 1)))
+    }
+
+    @Test
     fun currentUpNextCanReturnToMainQueueAndContinueForward() {
         val base = track("base")
         val pending = track("pending")
