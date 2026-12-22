@@ -59,6 +59,55 @@ class LyricsParserTest {
     }
 
     @Test
+    fun parseLrcParsesEnhancedWordTimestamps() {
+        val lines = parseLrc(
+            """
+            [ti:test]
+            [00:44.15]<00:44.15>
+            [00:45.35]<00:45.35>曾<00:45.75>经<00:45.96>说<00:46.77>
+            [00:47.54]<00:47.54>山<00:47.88>盟<00:48.17>
+            """.trimIndent(),
+        )
+
+        assertEquals(2, lines.size)
+        assertEquals(45_350, lines[0].timeMs)
+        assertEquals("曾经说", lines[0].text)
+        assertEquals(
+            listOf(
+                LyricWord(45_350, 400, "曾"),
+                LyricWord(45_750, 210, "经"),
+                LyricWord(45_960, 810, "说"),
+            ),
+            lines[0].words,
+        )
+        assertEquals("山盟", lines[1].text)
+        assertEquals(47_540, lines[1].timeMs)
+        assertEquals(
+            listOf(
+                LyricWord(47_540, 340, "山"),
+                LyricWord(47_880, 290, "盟"),
+            ),
+            lines[1].words,
+        )
+    }
+
+    @Test
+    fun parseLrcParsesEnhancedWordTimestampsWithoutLineTimestamp() {
+        val lines = parseLrc("<00:12.00>Hello <00:12.50>world<00:13.00>")
+
+        val line = lines.single()
+        assertEquals(12_000, line.timeMs)
+        assertEquals("Hello world", line.text)
+        assertEquals(
+            listOf(
+                LyricWord(12_000, 500, "Hello "),
+                LyricWord(12_500, 500, "world"),
+            ),
+            line.words,
+        )
+    }
+
+    @Test
     fun parseYrcParsesWordTimingsAndSkipsJsonMetadata() {
         val lines = parseYrc(
             """
