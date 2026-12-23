@@ -86,6 +86,7 @@ private class DefaultPlaybackFeatureOwner(
     private var pendingManualReplacementSwitch: PlaybackOwnerPendingManualReplacement? = null
     private var suppressPlaybackRecoveryRequestSerial: Long? = null
     private var appendQueueFeatureTask: Deferred<Int>? = null
+    private val playbackVolumeController = PlaybackVolumeController(playbackEngine, settings, scope)
 
     private val sleepTimerOwner = PlaybackSleepTimerController(
         playbackEngine = playbackEngine,
@@ -227,6 +228,7 @@ private class DefaultPlaybackFeatureOwner(
                 .onSuccess(::restorePlaybackQueue)
             lyricsOwner.refreshPersistentState(playbackState.value.currentTrack)
         }
+        playbackVolumeController.start()
         scope.launch {
             settings.state.collect { state ->
                 smartReplacementSelections = state.smartReplacementSelections

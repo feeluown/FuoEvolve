@@ -37,6 +37,8 @@ class AndroidNativeAudioEngine(
     private var lastPersistedIdentity: String? = null
     private var lastPersistedPositionMs: Long = restoredSession?.positionMs ?: 0L
     private var restoredRepublishSerial = 0L
+    @Volatile
+    private var appVolume: Double = DEFAULT_PLAYBACK_VOLUME
 
     override val state: StateFlow<PlaybackState> = mutableState.asStateFlow()
     override val resolvesResourcesInternally: Boolean = true
@@ -101,6 +103,7 @@ class AndroidNativeAudioEngine(
                 val pendingPosition = pendingResumePositionMs
                 mutableState.value = serviceState.copy(
                     positionMs = pendingPosition ?: serviceState.positionMs,
+                    volume = appVolume,
                     playbackParts = if (pendingPosition != null && serviceState.playbackParts.isEmpty()) {
                         currentState.playbackParts
                     } else {
@@ -354,6 +357,14 @@ class AndroidNativeAudioEngine(
         persistPlaybackState(forcePosition = true)
     }
 
+    override fun setVolume(volume: Double) {
+        if (!volume.isFinite()) return
+        val normalized = normalizePlaybackVolume(volume)
+        appVolume = normalized
+        mutableState.value = mutableState.value.copy(volume = normalized)
+        FuoPlaybackService.setVolume(context, normalized)
+    }
+
     override fun setStopAfterCurrentTrack(enabled: Boolean) {
         FuoPlaybackService.setStopAfterCurrentTrack(context, enabled)
     }
@@ -449,6 +460,7 @@ class AndroidNativeAudioEngine(
             } else {
                 restoredState.playbackGeneration
             },
+            volume = appVolume,
             audioDecoderInfo = mutableState.value.audioDecoderInfo,
             audioFormatInfo = audioFormatInfo,
             audioQuality = normalizedAudioQualityLabel(rawAudioQuality, audioFormatInfo),

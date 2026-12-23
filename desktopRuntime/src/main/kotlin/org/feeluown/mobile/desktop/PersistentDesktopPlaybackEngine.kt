@@ -61,6 +61,15 @@ internal class PersistentDesktopPlaybackEngine(
         scope.launch {
             delegate.state.collect { next ->
                 if (exposeRestoredState && next.currentTrack == null && next.status == PlayerStatus.Idle) {
+                    val current = mutableState.value
+                    val normalizedVolume = if (next.volume.isFinite()) {
+                        next.volume.coerceIn(0.0, 1.0)
+                    } else {
+                        1.0
+                    }
+                    if (current.volume != normalizedVolume) {
+                        mutableState.value = current.copy(volume = normalizedVolume)
+                    }
                     return@collect
                 }
                 exposeRestoredState = false

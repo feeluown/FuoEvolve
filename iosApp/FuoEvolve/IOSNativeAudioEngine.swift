@@ -21,6 +21,7 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
     private var pauseOnOtherAppPlayback = true
     private var remoteCommandHandler: IosRemoteCommandHandler?
     private var canChangePlaybackMode = true
+    private var appVolume: Float = 1.0
 
     override init() {
         super.init()
@@ -76,12 +77,19 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
         }
         let asset = AVURLAsset(url: url, options: assetOptions)
         player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        player.volume = appVolume
         player.play()
         updateNowPlaying(payload: payload, playbackRate: 1)
     }
 
     func play(url: String, headers: [String: String], title: String, artists: String, album: String) {
         play(PlaybackPayload(url: url, title: title, artists: artists, album: album, source: "", headers: headers, coverUrl: nil))
+    }
+
+    func setVolume(volume: Double) {
+        let normalized = volume.isFinite ? max(0.0, min(1.0, volume)) : 1.0
+        appVolume = Float(normalized)
+        player.volume = appVolume
     }
 
     func setPauseOnOtherAppPlayback(enabled: Bool) {

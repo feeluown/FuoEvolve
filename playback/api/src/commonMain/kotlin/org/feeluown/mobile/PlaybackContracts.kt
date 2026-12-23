@@ -48,6 +48,11 @@ val DEFAULT_CELLULAR_AUDIO_QUALITY_POLICY = AudioQualityPolicy.Standard
 val DEFAULT_UNAVAILABLE_PLAYBACK_POLICY = UnavailablePlaybackPolicy.SmartReplace
 const val DEFAULT_SMART_REPLACEMENT_MIN_SCORE = 0.55
 const val DEFAULT_PAUSE_ON_OTHER_APP_PLAYBACK = true
+const val DEFAULT_PLAYBACK_VOLUME = 1.0
+
+fun normalizePlaybackVolume(value: Double): Double =
+    if (value.isFinite()) value.coerceIn(0.0, 1.0) else DEFAULT_PLAYBACK_VOLUME
+
 const val SLEEP_TIMER_MIN_MINUTES = 1
 const val SLEEP_TIMER_MAX_MINUTES = 1_440
 val SLEEP_TIMER_PRESET_MINUTES = listOf(15, 30, 45, 60, 90, 120)
