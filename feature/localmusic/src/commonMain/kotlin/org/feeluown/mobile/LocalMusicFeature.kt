@@ -1,6 +1,11 @@
 package org.feeluown.mobile
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +26,7 @@ data class LocalMusicFeatureState<Track, Provider, Directory, ViewMode, Selectio
     val selectedMetadataProviderId: String? = null,
     val metadataSearchResults: List<Track> = emptyList(),
     val metadataSearchMessage: String? = null,
+    val lyricsMatch: LocalMusicLyricsMatchState = LocalMusicLyricsMatchState(),
     val isLoading: Boolean = false,
     val message: String? = null,
     val errorMessage: String? = null,
@@ -49,6 +55,8 @@ interface LocalMusicFeatureOperations<Track, Provider, Directory, ViewMode, Sele
     fun trackTitle(track: Track): String
     fun trackArtists(track: Track): String
     fun trackAlbum(track: Track): String
+    fun trackLyrics(track: Track): String? = null
+    fun trackDurationMs(track: Track): Long? = null
     fun isProviderTrack(track: Track): Boolean
     fun providerTrackId(track: Track): String?
     fun withProviderTrackId(track: Track, providerTrackId: String): Track
@@ -85,6 +93,7 @@ interface LocalMusicFeatureOwner<Track, Provider, Directory, ViewMode, Selection
     fun searchMetadata(title: String, artists: String, album: String)
     fun applyProviderMetadata(track: Track, providerTrack: Track)
     fun downloadLyrics(track: Track, providerTrack: Track)
+    fun matchMissingLyrics()
     fun refreshDirectories()
     suspend fun updateScanSettings()
 }
@@ -153,6 +162,7 @@ private class DefaultLocalMusicFeatureOwner<Track, Provider, Directory, ViewMode
 
     private var refreshSerial = 0L
     private var activeRefreshLoadingSerial: Long? = null
+    private var lyricsMatchJob: Job? = null
 
     override fun restore(viewMode: ViewMode, excludedDirectoryIds: Set<String>, minDurationSeconds: Int) {
         mutableUiState.value = uiState.value.copy(
@@ -414,6 +424,140 @@ private class DefaultLocalMusicFeatureOwner<Track, Provider, Directory, ViewMode
         }
     }
 
+    override fun matchMissingLyrics() {
+        if (lyricsMatchJob?.isActive == true) return
+        val state = uiState.value
+        val availableProviders = providers()
+        if (availableProviders.isEmpty()) {
+            mutableUiState.value = state.copy(
+                lyricsMatch = LocalMusicLyricsMatchState(message = "没有可用音源"),
+            )
+            return
+        }
+        val candidates = state.tracks.filter { track ->
+            !operations.isProviderTrack(track) &&
+                operations.trackLyrics(track).isNullOrBlank()
+        }
+        if (candidates.isEmpty()) {
+            mutableUiState.value = state.copy(
+                lyricsMatch = LocalMusicLyricsMatchState(message = "本地歌曲均已有歌词"),
+            )
+            return
+        }
+        val preferredProviderId = state.selectedMetadataProviderId ?: selectedSearchProviderId()
+        val orderedProviders = availableProviders
+            .sortedBy { provider ->
+                if (operations.providerId(provider) == preferredProviderId) 0 else 1
+            }
+            .distinctBy(operations::providerId)
+        mutableUiState.value = state.copy(
+            lyricsMatch = LocalMusicLyricsMatchState(
+                isRunning = true,
+                total = candidates.size,
+                message = "正在匹配歌词",
+            ),
+        )
+        lyricsMatchJob = scope.launch {
+            var processed = 0
+            var matched = 0
+            var failed = 0
+            for (track in candidates) {
+                currentCoroutineContext().ensureActive()
+                val trackId = operations.trackId(track)
+                mutableUiState.value = uiState.value.copy(
+                    lyricsMatch = uiState.value.lyricsMatch.copy(
+                        processed = processed,
+                        matched = matched,
+                        failed = failed,
+                        currentTitle = operations.trackTitle(track).takeIf(String::isNotBlank),
+                    ),
+                )
+                val lyrics = findLyricsForTrack(track, orderedProviders)
+                if (lyrics != null) {
+                    val saved = try {
+                        repository.saveLyrics(track, lyrics)
+                        true
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (saved) {
+                        val updatedTrack = operations.withLyrics(track, lyrics)
+                        onTrackUpdated(trackId, updatedTrack)
+                        val current = uiState.value
+                        mutableUiState.value = current.copy(
+                            tracks = current.tracks.map { item ->
+                                if (operations.trackId(item) == trackId) updatedTrack else item
+                            },
+                            metadataEditorTrack = current.metadataEditorTrack?.let { item ->
+                                if (operations.trackId(item) == trackId) updatedTrack else item
+                            },
+                        )
+                        matched += 1
+                    } else {
+                        failed += 1
+                    }
+                } else {
+                    failed += 1
+                }
+                processed += 1
+            }
+            val message = when {
+                matched > 0 && failed > 0 -> "已匹配 $matched 首歌词，$failed 首未匹配"
+                matched > 0 -> "已匹配 $matched 首歌词"
+                else -> "未找到可匹配的歌词"
+            }
+            mutableUiState.value = uiState.value.copy(
+                lyricsMatch = LocalMusicLyricsMatchState(
+                    isRunning = false,
+                    total = candidates.size,
+                    processed = processed,
+                    matched = matched,
+                    failed = failed,
+                    message = message,
+                ),
+            )
+        }
+    }
+
+    private suspend fun findLyricsForTrack(
+        track: Track,
+        orderedProviders: List<Provider>,
+    ): String? {
+        val title = operations.trackTitle(track)
+        val artists = operations.trackArtists(track)
+        val album = operations.trackAlbum(track)
+        val keyword = buildLocalMusicLyricsSearchKeyword(title, artists, album)
+        if (keyword.isBlank()) return null
+        for (provider in orderedProviders) {
+            val providerId = operations.providerId(provider)
+            val searchResults = runCatchingProviderCall {
+                withTimeout(25_000) { providerRepository.search(keyword, providerId) }
+            }.getOrNull().orEmpty()
+            if (searchResults.isEmpty()) continue
+            val rankedCandidates = rankLocalMusicLyricsCandidates(
+                title = title,
+                artists = artists,
+                album = album,
+                durationMs = operations.trackDurationMs(track),
+                candidates = searchResults,
+                candidateTitle = operations::trackTitle,
+                candidateArtists = operations::trackArtists,
+                candidateAlbum = operations::trackAlbum,
+                candidateDurationMs = operations::trackDurationMs,
+                candidateId = operations::trackId,
+            )
+            for ((candidate, _) in rankedCandidates) {
+                val lyrics = runCatchingProviderCall {
+                    withTimeout(25_000) { providerRepository.lyrics(candidate) }
+                }.getOrNull()?.takeIf(String::isNotBlank)
+                if (lyrics != null) return lyrics
+            }
+        }
+        return null
+    }
+
     override fun refreshDirectories() {
         scope.launch {
             runCatching {
@@ -510,3 +654,14 @@ private class DefaultLocalMusicFeatureOwner<Track, Provider, Directory, ViewMode
         }
     }
 }
+
+private suspend fun <T> runCatchingProviderCall(block: suspend () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (error: TimeoutCancellationException) {
+        Result.failure(error)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Throwable) {
+        Result.failure(error)
+    }
