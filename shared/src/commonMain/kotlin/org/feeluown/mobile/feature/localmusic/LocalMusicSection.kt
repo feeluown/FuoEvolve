@@ -28,6 +28,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -128,7 +129,19 @@ fun LocalMusicSection(
             } else {
                 Spacer(Modifier)
             }
+            val lyricsMatch = uiState.lyricsMatch
+            TextButton(
+                enabled = !uiState.isLoading &&
+                    !lyricsMatch.isRunning &&
+                    uiState.tracks.isNotEmpty(),
+                onClick = graph.feature::matchMissingLyrics,
+            ) {
+                Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(4.dp))
+                Text(if (lyricsMatch.isRunning) "匹配中" else "匹配歌词")
+            }
         }
+        LocalMusicLyricsMatchStatus(uiState.lyricsMatch)
         LocalMusicCollectionOverview(
             mode = viewMode,
             collections = collections,
@@ -211,6 +224,48 @@ fun LocalMusicCollectionScreen() {
                         .fillMaxWidth(),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun LocalMusicLyricsMatchStatus(state: LocalMusicLyricsMatchState) {
+    if (state.isRunning) {
+        val progress = if (state.total > 0) {
+            (state.processed.toFloat() / state.total.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val progressText = buildString {
+                append("正在匹配歌词 ${state.processed}/${state.total}")
+                state.currentTitle?.let { title ->
+                    append(" · ")
+                    append(title)
+                }
+            }
+            Text(
+                text = progressText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        state.message?.takeIf(String::isNotBlank)?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

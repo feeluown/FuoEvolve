@@ -74,6 +74,8 @@ fun createLocalMusicFeatureController(
         override fun trackTitle(track: MusicTrack) = track.title
         override fun trackArtists(track: MusicTrack) = track.artists
         override fun trackAlbum(track: MusicTrack) = track.album
+        override fun trackLyrics(track: MusicTrack) = track.lyrics
+        override fun trackDurationMs(track: MusicTrack) = track.durationMs
         override fun isProviderTrack(track: MusicTrack) = track.sourceType == TrackSourceType.Provider
         override fun providerTrackId(track: MusicTrack) = track.providerId ?: track.id
         override fun withProviderTrackId(track: MusicTrack, providerTrackId: String) = track.copy(providerId = providerTrackId)
