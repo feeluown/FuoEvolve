@@ -72,6 +72,7 @@ data class PlaybackFeatureSettings(
     val unavailablePlaybackPolicy: UnavailablePlaybackPolicy = DEFAULT_UNAVAILABLE_PLAYBACK_POLICY,
     val smartReplacementProviderIds: Set<String> = emptySet(),
     val smartReplacementMinScore: Double = DEFAULT_SMART_REPLACEMENT_MIN_SCORE,
+    val playbackVolume: Double = DEFAULT_PLAYBACK_VOLUME,
     val smartReplacementSelections: Map<String, SmartReplacementSelection> = emptyMap(),
     val lyricsAssociations: Map<String, String> = emptyMap(),
     val lyricsAlignmentOffsetsMs: Map<String, Long> = emptyMap(),
@@ -82,6 +83,7 @@ interface PlaybackSettingsPort {
     val state: StateFlow<PlaybackFeatureSettings>
 
     suspend fun awaitSettings(): PlaybackFeatureSettings
+    suspend fun storePlaybackVolume(volume: Double) = Unit
     suspend fun storeSmartReplacementSelections(value: Map<String, SmartReplacementSelection>)
     suspend fun storeLyricsAssociations(value: Map<String, String>)
     suspend fun storeLyricsAlignmentOffsetsMs(value: Map<String, Long>)

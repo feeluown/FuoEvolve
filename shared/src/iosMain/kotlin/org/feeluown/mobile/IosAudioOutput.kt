@@ -16,6 +16,7 @@ interface IosRemoteCommandHandler {
 interface IosAudioOutput {
     fun setPauseOnOtherAppPlayback(enabled: Boolean)
     fun play(url: String, headers: Map<String, String>, title: String, artists: String, album: String)
+    fun setVolume(volume: Double) = Unit
     fun pause()
     fun resume()
     fun stop()

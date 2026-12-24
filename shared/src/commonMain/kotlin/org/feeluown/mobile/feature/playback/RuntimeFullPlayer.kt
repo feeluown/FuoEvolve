@@ -35,6 +35,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
@@ -58,10 +60,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,12 +76,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import org.feeluown.mobile.playback.api.PlaybackSession
 import org.feeluown.mobile.playback.api.PlaybackSessionState
 import org.feeluown.mobile.playback.api.PlaybackSessionStatus
@@ -120,6 +127,7 @@ private fun PlaybackSessionState.toPlayerRenderState(
     positionMs = positionMs,
     durationMs = durationMs,
     bufferedMs = bufferedMs,
+    volume = normalizePlaybackVolume(volume),
     queue = queue.queue,
     queueIndex = queueIndex,
     lyrics = lyrics,
@@ -342,6 +350,7 @@ private fun RuntimePlayerTransport(
             onSeek = presentation::seekTo,
             waveformAnimationDisabled = presentation.waveformAnimationDisabled,
         )
+        RuntimePlayerVolumeControl(playbackSession, state)
         PlayerControls(
             state = state,
             modifier = Modifier.fillMaxWidth(),
@@ -354,6 +363,56 @@ private fun RuntimePlayerTransport(
             onShuffle = queue::toggleShuffle,
             favoriteAction = { RuntimeSongFavoriteAction(presentation.currentTrack) },
         )
+    }
+}
+
+@Composable
+private fun RuntimePlayerVolumeControl(
+    playbackSession: PlaybackSession,
+    state: PlaybackState,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var draggingVolume by remember { mutableStateOf<Float?>(null) }
+    val currentVolume = normalizePlaybackVolume(state.volume)
+    val displayedVolume = (draggingVolume?.toDouble() ?: currentVolume).toFloat().coerceIn(0f, 1f)
+    val percent = (displayedVolume * 100f).roundToInt().coerceIn(0, 100)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(FuoSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = { expanded = !expanded }) {
+            Icon(
+                imageVector = if (displayedVolume <= 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = "音量 $percent%",
+            )
+        }
+        if (expanded) {
+            val sliderState = rememberSliderState(
+                value = displayedVolume,
+                trackRange = 0f..1f,
+            )
+            sliderState.value = displayedVolume
+            Slider(
+                state = sliderState,
+                onValueChange = { value ->
+                    val normalized = normalizePlaybackVolume(value.toDouble())
+                    sliderState.value = normalized.toFloat()
+                    draggingVolume = normalized.toFloat()
+                    playbackSession.setVolume(normalized)
+                },
+                onValueChangeFinished = { draggingVolume = null },
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "应用内音量" },
+            )
+            Text(
+                text = "$percent%",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(40.dp),
+            )
+        }
     }
 }
 

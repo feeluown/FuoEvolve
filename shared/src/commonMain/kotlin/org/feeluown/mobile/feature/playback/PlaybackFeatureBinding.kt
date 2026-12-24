@@ -201,6 +201,12 @@ private class AppPlaybackSettingsPort(
 
     override suspend fun awaitSettings(): PlaybackFeatureSettings = delegate.awaitSettings().toPlaybackFeatureSettings()
 
+    override suspend fun storePlaybackVolume(volume: Double) {
+        delegate.update { current ->
+            current.copy(playbackVolume = normalizePlaybackVolume(volume))
+        }
+    }
+
     override suspend fun storeSmartReplacementSelections(value: Map<String, SmartReplacementSelection>) {
         delegate.update { current -> current.copy(smartReplacementSelections = value) }
     }
@@ -217,6 +223,7 @@ private class AppPlaybackSettingsPort(
 private fun AppSettings.toPlaybackFeatureSettings(): PlaybackFeatureSettings = PlaybackFeatureSettings(
     enabledProviderIds = enabledProviderIds.ifEmpty { DEFAULT_ENABLED_PROVIDER_IDS },
     unavailablePlaybackPolicy = unavailablePlaybackPolicy,
+    playbackVolume = normalizePlaybackVolume(playbackVolume),
     smartReplacementProviderIds = smartReplacementProviderIds,
     smartReplacementMinScore = smartReplacementMinScore,
     smartReplacementSelections = smartReplacementSelections,

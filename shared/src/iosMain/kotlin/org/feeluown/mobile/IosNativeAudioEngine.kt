@@ -14,6 +14,7 @@ class IosNativeAudioEngine(
 ) : PlaybackEngine, ResolvedPlaybackSourceAwareEngine {
     private val mutableState = MutableStateFlow(PlaybackState())
     private var rawAudioQuality: String? = null
+    private var appVolume: Double = DEFAULT_PLAYBACK_VOLUME
 
     override val state: StateFlow<PlaybackState> = mutableState.asStateFlow()
 
@@ -40,6 +41,7 @@ class IosNativeAudioEngine(
             currentTrack = track.logicalPlaybackTrack(),
             resolvedSource = null,
             durationMs = track.durationMs ?: 0,
+            volume = appVolume,
             lyrics = track.lyrics,
         )
     }
@@ -65,6 +67,7 @@ class IosNativeAudioEngine(
             currentTrack = normalizedLogicalTrack,
             resolvedSource = payload.toResolvedPlaybackSource(normalizedLogicalTrack, resolveTrack),
             durationMs = payload.durationMs ?: normalizedLogicalTrack.durationMs ?: 0,
+            volume = appVolume,
             lyrics = payload.lyrics,
             audioQuality = normalizedAudioQualityLabel(rawAudioQuality, null),
             playbackParts = payload.parts,
@@ -85,7 +88,15 @@ class IosNativeAudioEngine(
     override fun stop() {
         rawAudioQuality = null
         output.stop()
-        mutableState.value = PlaybackState(status = PlayerStatus.Idle)
+        mutableState.value = PlaybackState(status = PlayerStatus.Idle, volume = appVolume)
+    }
+
+    override fun setVolume(volume: Double) {
+        if (!volume.isFinite()) return
+        val normalized = normalizePlaybackVolume(volume)
+        appVolume = normalized
+        output.setVolume(normalized)
+        mutableState.value = mutableState.value.copy(volume = normalized)
     }
 
     override fun seekTo(positionMs: Long) {
