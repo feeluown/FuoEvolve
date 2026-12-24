@@ -10,6 +10,7 @@ interface IosRemoteCommandHandler {
     fun seekTo(positionMs: Long)
     fun setRepeatMode(mode: String)
     fun setShuffleEnabled(enabled: Boolean)
+    fun toggleFavorite() = Unit
 }
 
 interface IosAudioOutput {
@@ -32,5 +33,7 @@ interface IosAudioOutput {
         repeatMode: String,
         shuffleEnabled: Boolean,
         canChangePlaybackMode: Boolean,
+        isFavorite: Boolean = false,
+        canToggleFavorite: Boolean = false,
     ) = Unit
 }

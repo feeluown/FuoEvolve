@@ -62,6 +62,7 @@ class FuoPlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var settingsJob: Job? = null
     private var playbackModeJob: Job? = null
+    private var playbackFavoriteJob: Job? = null
     private var loadJob: Job? = null
     private var preloadJob: Job? = null
     private val pendingLock = Any()
@@ -285,6 +286,7 @@ class FuoPlaybackService : MediaSessionService() {
                     val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                         .buildUpon()
                         .add(COLOR_OS_TRANSLATION_COMMAND)
+                        .add(TOGGLE_FAVORITE_COMMAND)
                         .add(TOGGLE_REPEAT_COMMAND)
                         .add(TOGGLE_SHUFFLE_COMMAND)
                         .build()
@@ -309,6 +311,10 @@ class FuoPlaybackService : MediaSessionService() {
                         COLOR_OS_TOGGLE_TRANSLATION_ACTION -> {
                             // Bridge/SystemUI owns the visual translation toggle. The player only needs
                             // to keep this public action present in the platform PlaybackState.
+                            Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        ACTION_SESSION_TOGGLE_FAVORITE -> {
+                            transportControls?.toggleSongFavorite()
                             Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                         ACTION_SESSION_TOGGLE_REPEAT -> {
@@ -338,7 +344,11 @@ class FuoPlaybackService : MediaSessionService() {
                 }
             })
             .setMediaButtonPreferences(
-                mediaButtonPreferences(colorOsTranslationAvailable, mutablePlaybackModeState.value),
+                mediaButtonPreferences(
+                    colorOsTranslationAvailable,
+                    mutablePlaybackModeState.value,
+                    mutablePlaybackFavoriteState.value,
+                ),
             )
             .build()
         playbackModeJob = serviceScope.launch {
@@ -346,7 +356,24 @@ class FuoPlaybackService : MediaSessionService() {
                 withContext(Dispatchers.Main.immediate) {
                     sessionPlayer.updatePlaybackMode(modeState)
                     mediaSession?.setMediaButtonPreferences(
-                        mediaButtonPreferences(colorOsTranslationAvailable, modeState),
+                        mediaButtonPreferences(
+                            colorOsTranslationAvailable,
+                            modeState,
+                            mutablePlaybackFavoriteState.value,
+                        ),
+                    )
+                }
+            }
+        }
+        playbackFavoriteJob = serviceScope.launch {
+            mutablePlaybackFavoriteState.collect { favoriteState ->
+                withContext(Dispatchers.Main.immediate) {
+                    mediaSession?.setMediaButtonPreferences(
+                        mediaButtonPreferences(
+                            colorOsTranslationAvailable,
+                            mutablePlaybackModeState.value,
+                            favoriteState,
+                        ),
                     )
                 }
             }
@@ -445,7 +472,11 @@ class FuoPlaybackService : MediaSessionService() {
         if (colorOsTranslationAvailable == available) return
         colorOsTranslationAvailable = available
         mediaSession?.setMediaButtonPreferences(
-            mediaButtonPreferences(available, mutablePlaybackModeState.value),
+            mediaButtonPreferences(
+                available,
+                mutablePlaybackModeState.value,
+                mutablePlaybackFavoriteState.value,
+            ),
         )
     }
 
@@ -456,6 +487,8 @@ class FuoPlaybackService : MediaSessionService() {
         settingsJob = null
         playbackModeJob?.cancel()
         playbackModeJob = null
+        playbackFavoriteJob?.cancel()
+        playbackFavoriteJob = null
         loadJob?.cancel()
         preloadJob?.cancel()
         synchronized(pendingLock) {
@@ -1134,6 +1167,11 @@ class FuoPlaybackService : MediaSessionService() {
         val canChangePlaybackMode: Boolean = true,
     )
 
+    internal data class PlaybackFavoriteSnapshot(
+        val isFavorite: Boolean = false,
+        val canToggleFavorite: Boolean = false,
+    )
+
     companion object {
         private const val ACTION_PLAY = "org.feeluown.mobile.action.PLAY"
         private const val ACTION_PAUSE = "org.feeluown.mobile.action.PAUSE"
@@ -1142,6 +1180,7 @@ class FuoPlaybackService : MediaSessionService() {
         private const val ACTION_SET_COLOROS_TRANSLATION_AVAILABLE =
             "org.feeluown.mobile.action.SET_COLOROS_TRANSLATION_AVAILABLE"
         private const val ACTION_STOP = "org.feeluown.mobile.action.STOP"
+        internal const val ACTION_SESSION_TOGGLE_FAVORITE = "org.feeluown.mobile.session.TOGGLE_FAVORITE"
         internal const val ACTION_SESSION_TOGGLE_REPEAT = "org.feeluown.mobile.session.TOGGLE_REPEAT"
         internal const val ACTION_SESSION_TOGGLE_SHUFFLE = "org.feeluown.mobile.session.TOGGLE_SHUFFLE"
         private const val EXTRA_PLAN = "plan"
@@ -1151,6 +1190,10 @@ class FuoPlaybackService : MediaSessionService() {
         private const val TAG = "FuoPlaybackService"
         private val COLOR_OS_TRANSLATION_COMMAND = SessionCommand(
             COLOR_OS_TOGGLE_TRANSLATION_ACTION,
+            Bundle.EMPTY,
+        )
+        private val TOGGLE_FAVORITE_COMMAND = SessionCommand(
+            ACTION_SESSION_TOGGLE_FAVORITE,
             Bundle.EMPTY,
         )
         private val TOGGLE_REPEAT_COMMAND = SessionCommand(
@@ -1192,6 +1235,18 @@ class FuoPlaybackService : MediaSessionService() {
                 repeatMode = repeatMode,
                 shuffleEnabled = shuffleEnabled,
                 canChangePlaybackMode = canChangePlaybackMode,
+            )
+        }
+
+        private val mutablePlaybackFavoriteState = MutableStateFlow(PlaybackFavoriteSnapshot())
+
+        fun updateSongFavoriteState(
+            isFavorite: Boolean,
+            canToggleFavorite: Boolean,
+        ) {
+            mutablePlaybackFavoriteState.value = PlaybackFavoriteSnapshot(
+                isFavorite = isFavorite,
+                canToggleFavorite = canToggleFavorite,
             )
         }
 
@@ -1257,56 +1312,25 @@ class FuoPlaybackService : MediaSessionService() {
         internal fun mediaButtonPreferences(
             includeTranslation: Boolean,
             playbackMode: PlaybackModeSnapshot = PlaybackModeSnapshot(),
-        ): List<CommandButton> = buildList {
-            if (includeTranslation) {
-                add(
-                    CommandButton.Builder(CommandButton.ICON_CLOSED_CAPTIONS)
-                        .setSessionCommand(COLOR_OS_TRANSLATION_COMMAND)
-                        .setDisplayName("翻译")
-                        .build(),
-                )
-            }
-            add(
-                CommandButton.Builder(CommandButton.ICON_PREVIOUS)
-                    .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
-                    .setDisplayName("上一首")
-                    .setSlots(CommandButton.SLOT_BACK)
-                    .build(),
-            )
-            add(
-                CommandButton.Builder(CommandButton.ICON_NEXT)
-                    .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
-                    .setDisplayName("下一首")
-                    .setSlots(CommandButton.SLOT_FORWARD)
-                    .build(),
-            )
-            if (playbackMode.canChangePlaybackMode) {
-                add(
-                    CommandButton.Builder(
-                        if (playbackMode.shuffleEnabled) {
-                            CommandButton.ICON_SHUFFLE_ON
-                        } else {
-                            CommandButton.ICON_SHUFFLE_OFF
-                        },
-                    )
-                        .setSessionCommand(TOGGLE_SHUFFLE_COMMAND)
-                        .setDisplayName(if (playbackMode.shuffleEnabled) "随机播放" else "顺序播放")
-                        .setSlots(CommandButton.SLOT_OVERFLOW)
-                        .build(),
-                )
-                val (repeatIcon, repeatLabel) = when (playbackMode.repeatMode) {
-                    RepeatMode.OFF -> CommandButton.ICON_REPEAT_OFF to "不循环"
-                    RepeatMode.SINGLE -> CommandButton.ICON_REPEAT_ONE to "单曲循环"
-                    RepeatMode.QUEUE -> CommandButton.ICON_REPEAT_ALL to "列表循环"
+            favorite: PlaybackFavoriteSnapshot = PlaybackFavoriteSnapshot(),
+        ): List<CommandButton> = buildMediaButtonDescriptors(
+            includeTranslation = includeTranslation,
+            playbackMode = playbackMode,
+            favorite = favorite,
+        ).map { descriptor ->
+            CommandButton.Builder(descriptor.icon).apply {
+                when (descriptor.sessionAction) {
+                    COLOR_OS_TOGGLE_TRANSLATION_ACTION -> setSessionCommand(COLOR_OS_TRANSLATION_COMMAND)
+                    ACTION_SESSION_TOGGLE_FAVORITE -> setSessionCommand(TOGGLE_FAVORITE_COMMAND)
+                    ACTION_SESSION_TOGGLE_SHUFFLE -> setSessionCommand(TOGGLE_SHUFFLE_COMMAND)
+                    ACTION_SESSION_TOGGLE_REPEAT -> setSessionCommand(TOGGLE_REPEAT_COMMAND)
+                    else -> descriptor.playerCommand?.let(::setPlayerCommand)
                 }
-                add(
-                    CommandButton.Builder(repeatIcon)
-                        .setSessionCommand(TOGGLE_REPEAT_COMMAND)
-                        .setDisplayName(repeatLabel)
-                        .setSlots(CommandButton.SLOT_OVERFLOW)
-                        .build(),
-                )
-            }
+                setDisplayName(descriptor.displayName)
+                if (descriptor.slots.isNotEmpty()) {
+                    setSlots(*descriptor.slots.toIntArray())
+                }
+            }.build()
         }
 
         @OptIn(UnstableApi::class)
@@ -1364,7 +1388,107 @@ class FuoPlaybackService : MediaSessionService() {
         fun next()
         fun setRepeatMode(mode: RepeatMode) = Unit
         fun setShuffleEnabled(enabled: Boolean) = Unit
+        fun toggleSongFavorite() = Unit
     }
+}
+
+internal data class MediaButtonDescriptor(
+    val icon: Int,
+    val displayName: String,
+    val sessionAction: String? = null,
+    val playerCommand: Int? = null,
+    val slots: List<Int> = emptyList(),
+)
+
+@OptIn(UnstableApi::class)
+internal fun buildMediaButtonDescriptors(
+    includeTranslation: Boolean,
+    playbackMode: FuoPlaybackService.PlaybackModeSnapshot = FuoPlaybackService.PlaybackModeSnapshot(),
+    favorite: FuoPlaybackService.PlaybackFavoriteSnapshot = FuoPlaybackService.PlaybackFavoriteSnapshot(),
+): List<MediaButtonDescriptor> = buildList {
+    if (includeTranslation) {
+        add(
+            MediaButtonDescriptor(
+                icon = CommandButton.ICON_CLOSED_CAPTIONS,
+                displayName = "翻译",
+                sessionAction = COLOR_OS_TOGGLE_TRANSLATION_ACTION,
+            ),
+        )
+    }
+    add(
+        MediaButtonDescriptor(
+            icon = CommandButton.ICON_PREVIOUS,
+            displayName = "上一首",
+            playerCommand = Player.COMMAND_SEEK_TO_PREVIOUS,
+            slots = listOf(CommandButton.SLOT_BACK),
+        ),
+    )
+    add(
+        MediaButtonDescriptor(
+            icon = CommandButton.ICON_NEXT,
+            displayName = "下一首",
+            playerCommand = Player.COMMAND_SEEK_TO_NEXT,
+            slots = listOf(CommandButton.SLOT_FORWARD),
+        ),
+    )
+    if (favorite.canToggleFavorite) {
+        add(
+            MediaButtonDescriptor(
+                icon = if (favorite.isFavorite) {
+                    CommandButton.ICON_HEART_FILLED
+                } else {
+                    CommandButton.ICON_HEART_UNFILLED
+                },
+                displayName = if (favorite.isFavorite) "取消喜欢" else "喜欢",
+                sessionAction = FuoPlaybackService.ACTION_SESSION_TOGGLE_FAVORITE,
+                slots = listOf(
+                    CommandButton.SLOT_FORWARD_SECONDARY,
+                    CommandButton.SLOT_OVERFLOW,
+                ),
+            ),
+        )
+    }
+    if (playbackMode.canChangePlaybackMode) {
+        add(
+            MediaButtonDescriptor(
+                icon = if (playbackMode.shuffleEnabled) {
+                    CommandButton.ICON_SHUFFLE_ON
+                } else {
+                    CommandButton.ICON_SHUFFLE_OFF
+                },
+                displayName = if (playbackMode.shuffleEnabled) "随机播放" else "顺序播放",
+                sessionAction = FuoPlaybackService.ACTION_SESSION_TOGGLE_SHUFFLE,
+                slots = listOf(CommandButton.SLOT_OVERFLOW),
+            ),
+        )
+        val (repeatIcon, repeatLabel) = when (playbackMode.repeatMode) {
+            RepeatMode.OFF -> CommandButton.ICON_REPEAT_OFF to "不循环"
+            RepeatMode.SINGLE -> CommandButton.ICON_REPEAT_ONE to "单曲循环"
+            RepeatMode.QUEUE -> CommandButton.ICON_REPEAT_ALL to "列表循环"
+        }
+        add(
+            MediaButtonDescriptor(
+                icon = repeatIcon,
+                displayName = repeatLabel,
+                sessionAction = FuoPlaybackService.ACTION_SESSION_TOGGLE_REPEAT,
+                slots = listOf(CommandButton.SLOT_OVERFLOW),
+            ),
+        )
+    }
+}
+
+internal fun resolvePlaybackFavoriteSnapshot(
+    currentTrackId: String?,
+    favoriteState: SongFavoriteUiState,
+): FuoPlaybackService.PlaybackFavoriteSnapshot {
+    if (currentTrackId.isNullOrBlank() || favoriteState.trackId != currentTrackId || favoriteState.isLoading) {
+        return FuoPlaybackService.PlaybackFavoriteSnapshot()
+    }
+    val canToggleFavorite = favoriteState.canFavorite || favoriteState.canUnfavorite
+    return FuoPlaybackService.PlaybackFavoriteSnapshot(
+        isFavorite = canToggleFavorite && favoriteState.isFavorite,
+        canToggleFavorite = canToggleFavorite,
+    )
 }
 
 internal fun repeatModeToMedia3(mode: RepeatMode): Int = when (mode) {

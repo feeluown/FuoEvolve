@@ -4,6 +4,7 @@ import io.ktor.http.Parameters
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.feeluown.mobile.AudioQualityPolicy
+import org.feeluown.mobile.MusicTrack
 import org.feeluown.mobile.PlaybackPart
 import org.feeluown.mobile.PlaybackPayload
 import org.feeluown.mobile.ProviderAuthState
@@ -15,9 +16,12 @@ import org.feeluown.mobile.ProviderPlaylist
 import org.feeluown.mobile.ProviderPlaylistDetail
 import org.feeluown.mobile.ProviderPlaylistTrackQuery
 import org.feeluown.mobile.ProviderPlaylistTrackSort
+import org.feeluown.mobile.ProviderResourceState
 import org.feeluown.mobile.ProviderSearchResults
 import org.feeluown.mobile.ProviderVideo
 import org.feeluown.mobile.VideoPlaybackPayload
+import org.feeluown.mobile.providerBusinessException
+import org.feeluown.mobile.providerContractException
 import org.feeluown.mobile.provider.core.BaseKotlinProvider
 import org.feeluown.mobile.provider.core.KotlinMusicProvider
 import org.feeluown.mobile.provider.core.ProviderCredentialStore
@@ -264,6 +268,55 @@ class BilibiliProvider(
         playlist: ProviderPlaylist,
         track: org.feeluown.mobile.MusicTrack,
     ): ProviderMutationResult = mutateFavoriteResource(playlist, track, add = false)
+
+    override suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState {
+        val resourceId = track.providerId ?: track.id
+        val state = ProviderResourceState(ID, resourceId)
+        val (bvid, page) = parsePaged(rawIdentifier(resourceId))
+        if (page != null || bvid.isBlank() || !authState().isLoggedIn) return state
+        val aid = videoInfo(bvid).obj("data")?.long("aid")
+            ?: throw providerContractException(ID, "无法读取哔哩哔哩视频编号")
+        val root = http.getText(
+            providerId = ID,
+            url = "$BASE/x/web-interface/archive/has/like?aid=$aid",
+            headers = headers(),
+            cacheKey = null,
+        ).value.let { providerJson.parseToJsonElement(it).asObject() }
+        val code = root.int("code")
+        if (code != 0) throw providerBusinessException(ID, code, root.string("message"))
+        val favorite = root.obj("data")?.boolean("like") ?: (root.int("data") == 1)
+        return state.copy(isFavorite = favorite, canFavorite = !favorite, canUnfavorite = favorite)
+    }
+
+    override suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult {
+        val (bvid, page) = parsePaged(rawIdentifier(track.providerId ?: track.id))
+        if (page != null) return ProviderMutationResult(false, "哔哩哔哩不支持对分 P 视频执行红心操作")
+        if (bvid.isBlank()) return ProviderMutationResult(false, "无法读取哔哩哔哩视频编号")
+        if (!authState().isLoggedIn) return ProviderMutationResult(false, "请先登录哔哩哔哩")
+        val csrf = csrfToken() ?: return ProviderMutationResult(false, "缺少哔哩哔哩 csrf Cookie")
+        val aid = videoInfo(bvid).obj("data")?.long("aid")
+            ?: return ProviderMutationResult(false, "无法读取哔哩哔哩视频编号")
+        val root = http.postForm(
+            providerId = ID,
+            url = "$BASE/x/web-interface/archive/like",
+            form = Parameters.build {
+                append("aid", aid.toString())
+                append("like", if (favorite) "1" else "2")
+                append("csrf", csrf)
+            },
+            headers = headers(),
+            kind = ProviderRequestKind.Mutation,
+        ).value.let { providerJson.parseToJsonElement(it).asObject() }
+        val success = root.int("code") == 0
+        return ProviderMutationResult(
+            success,
+            when {
+                !success -> root.string("message").ifBlank { "哔哩哔哩点赞操作失败" }
+                favorite -> "已点赞"
+                else -> "已取消点赞"
+            },
+        )
+    }
 
     private suspend fun mutateFavoriteResource(
         playlist: ProviderPlaylist,

@@ -1,9 +1,12 @@
 package org.feeluown.mobile
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Provider-track actions shared by now playing and feature/detail surfaces. */
@@ -22,11 +25,34 @@ internal class ProviderTrackActionController(
     private val setLoading: (Boolean) -> Unit,
     private val setMessage: (String) -> Unit,
     private val onError: (Throwable) -> Unit,
+    /** Emits whenever provider login/capability context may have changed. */
+    private val providerContextUpdates: Flow<Unit> = emptyFlow(),
 ) : ProviderTrackActionPort {
     private val mutableArtistTargetPickerState = MutableStateFlow(ArtistTargetPickerUiState())
     override val artistTargetPickerState: StateFlow<ArtistTargetPickerUiState> = mutableArtistTargetPickerState.asStateFlow()
     private val mutableFeedback = MutableStateFlow<String?>(null)
     override val feedback: StateFlow<String?> = mutableFeedback.asStateFlow()
+    private val mutableSongFavoriteState = MutableStateFlow(SongFavoriteUiState())
+    override val songFavoriteState: StateFlow<SongFavoriteUiState> = mutableSongFavoriteState.asStateFlow()
+    private val pendingFavoriteTrackIds = mutableSetOf<String>()
+    private val activeFavoriteTrack = MutableStateFlow<MusicTrack?>(null)
+    private var favoriteLoadGeneration = 0
+
+    init {
+        scope.launch {
+            providerContextUpdates.collect {
+                val track = activeFavoriteTrack.value ?: return@collect
+                if (!canToggleSongFavorite(track)) {
+                    resetSongFavorite(track)
+                } else {
+                    val current = mutableSongFavoriteState.value
+                    if (current.trackId != track.id || !(current.isLoaded || current.isLoading || current.isPending)) {
+                        loadSongFavorite(track)
+                    }
+                }
+            }
+        }
+    }
 
     override fun openTrackArtist(track: MusicTrack) { openTrackArtist(track, loadDetailWhenMissing = true) }
     override fun closeArtistTargetPicker() { mutableArtistTargetPickerState.value = ArtistTargetPickerUiState() }
@@ -66,6 +92,93 @@ internal class ProviderTrackActionController(
                 }
                 .onFailure(::publishFailure)
             setLoading(false)
+        }
+    }
+
+    override fun canToggleSongFavorite(track: MusicTrack): Boolean {
+        if (track.sourceType != TrackSourceType.Provider) return false
+        val providerId = trackProviderId(track) ?: return false
+        val capabilities = providerCapabilities()[providerId] ?: return false
+        return isProviderLoggedIn(providerId) && (capabilities.canFavoriteSong || capabilities.canUnfavoriteSong)
+    }
+
+    override fun loadSongFavorite(track: MusicTrack) {
+        activeFavoriteTrack.value = track
+        if (!canToggleSongFavorite(track)) {
+            resetSongFavorite(track)
+            return
+        }
+        val current = mutableSongFavoriteState.value
+        if (current.trackId == track.id && (current.isLoaded || current.isLoading || current.isPending)) return
+        val generation = ++favoriteLoadGeneration
+        mutableSongFavoriteState.value = SongFavoriteUiState(
+            trackId = track.id,
+            isLoading = true,
+            isPending = track.id in pendingFavoriteTrackIds,
+        )
+        scope.launch {
+            runCatching { providerLibrary.songFavoriteState(track) }
+                .onSuccess { resource ->
+                    if (generation != favoriteLoadGeneration) return@onSuccess
+                    updateSongFavoriteIfCurrent(track.id) {
+                        // A toggle in flight owns the final value; it will overwrite this on completion.
+                        if (it.isPending) it.copy(isLoading = false)
+                        else it.copy(
+                            isFavorite = resource.isFavorite,
+                            canFavorite = resource.canFavorite,
+                            canUnfavorite = resource.canUnfavorite,
+                            isLoading = false,
+                            isLoaded = true,
+                        )
+                    }
+                }
+                .onFailure { throwable ->
+                    if (generation == favoriteLoadGeneration) {
+                        updateSongFavoriteIfCurrent(track.id) { it.copy(isLoading = false, isLoaded = false) }
+                    }
+                    onError(throwable)
+                }
+        }
+    }
+
+    override fun toggleSongFavorite(track: MusicTrack) {
+        if (!canToggleSongFavorite(track)) {
+            publishFeedback(songFavoriteUnavailableMessage(track))
+            return
+        }
+        val current = mutableSongFavoriteState.value.takeIf { it.trackId == track.id }
+        if (current == null || !current.isLoaded) {
+            // State unknown (never loaded or load failed): refetch instead of writing blindly.
+            loadSongFavorite(track)
+            return
+        }
+        if (current.isLoading || current.isPending || track.id in pendingFavoriteTrackIds) return
+        val desired = !current.isFavorite
+        val allowed = if (desired) current.canFavorite else current.canUnfavorite
+        if (!allowed) {
+            publishFeedback("当前音源不支持红心操作")
+            return
+        }
+        pendingFavoriteTrackIds += track.id
+        mutableSongFavoriteState.value = current.copy(isPending = true)
+        publishFeedback(if (desired) "正在添加到我喜欢的音乐" else "正在取消喜欢")
+        scope.launch {
+            runCatching { providerLibrary.setSongFavorite(track, desired) }
+                .onSuccess { result ->
+                    if (result.success) {
+                        updateSongFavoriteIfCurrent(track.id) {
+                            // Signed out / capability removed meanwhile: keep the reset state.
+                            if (canToggleSongFavorite(track)) {
+                                it.copy(isFavorite = desired, canFavorite = !desired, canUnfavorite = desired, isLoaded = true)
+                            } else it
+                        }
+                        refreshMineContent()
+                        publishFeedback(result.message.ifBlank { if (desired) "已喜欢" else "已取消喜欢" })
+                    } else publishFeedback(result.message.ifBlank { "操作失败" })
+                }
+                .onFailure(::publishFailure)
+            pendingFavoriteTrackIds -= track.id
+            updateSongFavoriteIfCurrent(track.id) { it.copy(isPending = false) }
         }
     }
 
@@ -130,6 +243,26 @@ internal class ProviderTrackActionController(
             ProviderMediaItem(itemId, names.first(), providerId, providerName ?: providerId, ProviderMediaItemType.Artist)
         } else null
         return names.mapIndexed { index, name -> TrackArtistTarget(name, firstItem.takeIf { index == 0 }) }
+    }
+
+    private fun updateSongFavoriteIfCurrent(trackId: String, transform: (SongFavoriteUiState) -> SongFavoriteUiState) {
+        mutableSongFavoriteState.update { if (it.trackId == trackId) transform(it) else it }
+    }
+
+    private fun resetSongFavorite(track: MusicTrack) {
+        favoriteLoadGeneration++
+        mutableSongFavoriteState.value = SongFavoriteUiState(
+            trackId = track.id,
+            isLoaded = false,
+            isPending = track.id in pendingFavoriteTrackIds,
+        )
+    }
+
+    private fun songFavoriteUnavailableMessage(track: MusicTrack): String {
+        val providerId = trackProviderId(track)
+        val supported = track.sourceType == TrackSourceType.Provider && providerId != null &&
+            providerCapabilities()[providerId]?.let { it.canFavoriteSong || it.canUnfavoriteSong } == true
+        return if (supported && providerId != null && !isProviderLoggedIn(providerId)) "请先登录" else "当前音源不支持红心操作"
     }
 
     private fun publishFeedback(message: String) { mutableFeedback.value = message; setMessage(message) }

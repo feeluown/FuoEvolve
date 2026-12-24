@@ -16,6 +16,52 @@ import org.feeluown.mobile.provider.core.network.ProviderHttpClient
 
 class BilibiliProviderTest {
     @Test
+    fun songFavoritesUseArchiveLikesAndRejectPagedVideos() = runTest {
+        var liked = false
+        val http = ProviderHttpClient(HttpClient(MockEngine) {
+            engine {
+                addHandler { request ->
+                    when (val path = request.url.encodedPath) {
+                        "/x/web-interface/nav" -> respond("""{"code":0,"data":{"isLogin":true}}""")
+                        "/x/web-interface/view" -> {
+                            assertEquals("BVdemo", request.url.parameters["bvid"])
+                            respond("""{"code":0,"data":{"aid":42}}""")
+                        }
+                        "/x/web-interface/archive/has/like" -> {
+                            assertEquals("42", request.url.parameters["aid"])
+                            respond(if (liked) """{"code":0,"data":1}""" else """{"code":0,"data":0}""")
+                        }
+                        "/x/web-interface/archive/like" -> {
+                            val form = (request.body as TextContent).text
+                            assertTrue("aid=42" in form && "csrf=csrf" in form)
+                            assertTrue((if (liked) "like=2" else "like=1") in form)
+                            liked = !liked
+                            respond("""{"code":0}""")
+                        }
+                        else -> error("Unexpected request: $path")
+                    }
+                }
+            }
+        })
+        val provider = BilibiliProvider(http, InMemoryProviderCredentialStore())
+        val track = MusicTrack("bilibili:BVdemo", "Song", "Artist", "", "bilibili", TrackSourceType.Provider)
+        assertTrue(provider.capabilities.canFavoriteSong && provider.capabilities.canUnfavoriteSong)
+        provider.loginWithCookies("""{"SESSDATA":"session","bili_jct":"csrf"}""")
+        val part = track.copy(id = "bilibili:paged_BVdemo__2")
+        assertEquals(ProviderResourceState("bilibili", part.id), provider.songFavoriteState(part))
+        assertFalse(provider.setSongFavorite(part, true).success)
+        assertEquals(ProviderResourceState("bilibili", track.id, canFavorite = true), provider.songFavoriteState(track))
+        assertTrue(provider.setSongFavorite(track, true).success)
+        assertEquals(
+            ProviderResourceState("bilibili", track.id, isFavorite = true, canUnfavorite = true),
+            provider.songFavoriteState(track),
+        )
+        assertTrue(provider.setSongFavorite(track, false).success)
+        assertFalse(liked)
+        http.close()
+    }
+
+    @Test
     fun searchPreservesBilibiliVideoTags() = runTest {
         val client = ProviderHttpClient(
             HttpClient(MockEngine) {

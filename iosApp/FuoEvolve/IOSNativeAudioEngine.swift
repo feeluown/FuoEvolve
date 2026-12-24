@@ -21,6 +21,7 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
     private var pauseOnOtherAppPlayback = true
     private var remoteCommandHandler: IosRemoteCommandHandler?
     private var canChangePlaybackMode = true
+    private var canToggleFavorite = false
 
     override init() {
         super.init()
@@ -98,10 +99,13 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
         canGoPrevious: Bool,
         repeatMode: String,
         shuffleEnabled: Bool,
-        canChangePlaybackMode: Bool
+        canChangePlaybackMode: Bool,
+        isFavorite: Bool,
+        canToggleFavorite: Bool
     ) {
         let apply = {
             self.canChangePlaybackMode = canChangePlaybackMode
+            self.canToggleFavorite = canToggleFavorite
             let center = MPRemoteCommandCenter.shared()
             center.nextTrackCommand.isEnabled = canGoNext
             center.previousTrackCommand.isEnabled = canGoPrevious
@@ -109,6 +113,8 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
             center.changeRepeatModeCommand.currentRepeatType = self.mpRepeatType(from: repeatMode)
             center.changeShuffleModeCommand.isEnabled = canChangePlaybackMode
             center.changeShuffleModeCommand.currentShuffleType = shuffleEnabled ? .items : .off
+            center.likeCommand.isEnabled = canToggleFavorite
+            center.likeCommand.isActive = isFavorite
         }
         if Thread.isMainThread {
             apply()
@@ -370,6 +376,21 @@ final class IOSNativeAudioEngine: NSObject, NativeAudioEngine, IosAudioOutput {
                 return .commandFailed
             }
             handler.setShuffleEnabled(enabled: enabled)
+            return .success
+        }
+        center.likeCommand.isEnabled = false
+        center.likeCommand.isActive = false
+        center.likeCommand.addTarget { [weak self] _ in
+            guard
+                let self,
+                self.canToggleFavorite,
+                let handler = self.remoteCommandHandler
+            else {
+                return .commandFailed
+            }
+            DispatchQueue.main.async {
+                handler.toggleFavorite()
+            }
             return .success
         }
     }

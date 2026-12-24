@@ -11,10 +11,13 @@ import org.feeluown.mobile.ProviderCapabilities
 import org.feeluown.mobile.ProviderMediaItem
 import org.feeluown.mobile.ProviderMediaItemDetail
 import org.feeluown.mobile.ProviderMediaItemType
+import org.feeluown.mobile.ProviderMutationResult
 import org.feeluown.mobile.ProviderPlaylist
+import org.feeluown.mobile.ProviderResourceState
 import org.feeluown.mobile.ProviderSearchResults
 import org.feeluown.mobile.ProviderVideo
 import org.feeluown.mobile.TrackSourceType
+import org.feeluown.mobile.providerContractException
 import org.feeluown.mobile.provider.core.KotlinMusicProvider
 import org.feeluown.mobile.provider.core.ProviderCredentialStore
 import org.feeluown.mobile.provider.core.array
@@ -32,6 +35,8 @@ import org.feeluown.mobile.provider.core.trackKey
 import org.feeluown.mobile.provider.core.videoKey
 import org.feeluown.mobile.provider.core.network.ProviderCachePolicies
 import org.feeluown.mobile.provider.core.network.ProviderHttpClient
+import org.feeluown.mobile.provider.core.network.ProviderRequestKind
+import org.feeluown.mobile.provider.core.network.currentTimeMillis
 
 /**
  * Browsing/search layer for YouTube Music.
@@ -53,6 +58,69 @@ internal class YtMusicContentProvider(
     override val capabilities: ProviderCapabilities = base.capabilities.copy(
         canAddSongToPlaylist = false,
     )
+
+    private suspend fun hasBrowserLogin(): Boolean {
+        val stored = credentials.read(ID) ?: return false
+        return cookieHeader(stored).isNotBlank() || !stored.authorization.isNullOrBlank()
+    }
+
+    override suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState {
+        val state = ProviderResourceState(ID, track.providerId ?: track.id)
+        val videoId = rawTrackId(track)
+        if (videoId.isBlank()) return state
+        val token = ensureOAuthAccessToken()
+        val favorite = if (token != null) {
+            val root = http.getText(
+                providerId = ID,
+                url = "${YtMusicProvider.DATA_API_BASE}/videos/getRating?id=$videoId",
+                headers = mapOf("Authorization" to token.asAuthorizationHeader()),
+                cacheKey = null,
+            ).value.let { providerJson.parseToJsonElement(it).asObject() }
+            val rating = root.array("items").firstOrNull()?.asObject()?.stringOrNull("rating")
+                ?: throw providerContractException(ID, "YouTube Music 未返回歌曲评分")
+            rating == "like"
+        } else {
+            if (!hasBrowserLogin()) return state
+            val root = webRequest("next", watchPayload(videoId, radio = false), cacheKey = null, authenticated = true)
+            val status = findObjectByRenderer(root, "likeButtonRenderer")?.stringOrNull("likeStatus")
+                ?: throw providerContractException(ID, "YouTube Music 未返回歌曲喜欢状态")
+            status == "LIKE"
+        }
+        return state.copy(isFavorite = favorite, canFavorite = !favorite, canUnfavorite = favorite)
+    }
+
+    override suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult {
+        val videoId = rawTrackId(track)
+        if (videoId.isBlank()) return ProviderMutationResult(false, "无法读取 YouTube Music 歌曲编号")
+        val token = ensureOAuthAccessToken()
+        val headers = if (token != null) {
+            anonymousHeaders() + mapOf(
+                "Authorization" to token.asAuthorizationHeader(),
+                "X-Goog-Request-Time" to (currentTimeMillis() / 1_000).toString(),
+            )
+        } else {
+            if (!hasBrowserLogin()) return ProviderMutationResult(false, "请先登录 YouTube Music")
+            browserHeaders()
+        }
+        val method = if (favorite) "like" else "removelike"
+        val root = http.postJson(
+            providerId = ID,
+            url = "${YtMusicProvider.API_BASE}/like/$method?alt=json&key=${YtMusicProvider.FALLBACK_API_KEY}",
+            json = withWebContext("""{"target":{"videoId":${quote(videoId)}}}"""),
+            headers = headers,
+            kind = ProviderRequestKind.Mutation,
+            cacheKey = null,
+        ).value.let { providerJson.parseToJsonElement(it).asObject() }
+        val success = root.obj("error") == null
+        return ProviderMutationResult(
+            success,
+            when {
+                !success -> "YouTube Music 红心操作失败"
+                favorite -> "已添加到我喜欢的音乐"
+                else -> "已取消喜欢"
+            },
+        )
+    }
 
     override suspend fun search(keyword: String): ProviderSearchResults {
         val root = webRequest(
@@ -854,8 +922,8 @@ internal class YtMusicContentProvider(
     }
 
     private fun rawTrackId(track: MusicTrack): String {
-        val (_, identifier) = splitResourceId(track.providerId ?: track.id)
-        return identifier.ifBlank { track.id.substringAfterLast(':') }
+        val resourceId = track.providerId ?: track.id
+        return splitResourceId(resourceId).second.ifBlank { resourceId.substringAfterLast(':') }
     }
 
     private fun quote(value: String): String = providerJson.encodeToString(

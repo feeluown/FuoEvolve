@@ -9,6 +9,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -411,19 +412,48 @@ private class IosAppContainer(
                     session.setRepeatMode(parsed)
                 }
                 override fun setShuffleEnabled(enabled: Boolean) = session.setShuffleEnabled(enabled)
+                override fun toggleFavorite() {
+                    val track = currentFavoriteTrack(session) ?: return
+                    if (providerTrackActionPort.canToggleSongFavorite(track)) {
+                        providerTrackActionPort.toggleSongFavorite(track)
+                    }
+                }
             },
         )
         scope.launch {
-            session.state
-                .map { state ->
-                    IosSystemMediaStateSnapshot(
-                        canGoNext = state.canGoNext,
-                        canGoPrevious = state.canGoPrevious,
-                        repeatMode = state.repeatMode,
-                        shuffleEnabled = state.shuffleEnabled,
-                        canChangePlaybackMode = state.canChangePlaybackMode,
-                    )
+            combine(
+                session.state.map { it.currentTrack?.id }.distinctUntilChanged(),
+                playbackFeatureOwner.playbackState.map { it.currentTrack?.logicalPlaybackTrack() }.distinctUntilChanged(),
+            ) { activeTrackId, ownerTrack ->
+                if (activeTrackId != null && ownerTrack?.id == activeTrackId) ownerTrack else null
+            }.distinctUntilChanged { old, new -> old?.id == new?.id }
+                .collect { track ->
+                    if (track != null) {
+                        providerTrackActionPort.loadSongFavorite(track)
+                    }
                 }
+        }
+        scope.launch {
+            combine(
+                session.state,
+                providerTrackActionPort.songFavoriteState,
+            ) { state, favoriteState ->
+                val currentTrackId = state.currentTrack?.id
+                val canToggleFavorite = !currentTrackId.isNullOrBlank() &&
+                    favoriteState.trackId == currentTrackId &&
+                    !favoriteState.isLoading &&
+                    (favoriteState.canFavorite || favoriteState.canUnfavorite)
+                val isFavorite = canToggleFavorite && favoriteState.isFavorite
+                IosSystemMediaStateSnapshot(
+                    canGoNext = state.canGoNext,
+                    canGoPrevious = state.canGoPrevious,
+                    repeatMode = state.repeatMode,
+                    shuffleEnabled = state.shuffleEnabled,
+                    canChangePlaybackMode = state.canChangePlaybackMode,
+                    isFavorite = isFavorite,
+                    canToggleFavorite = canToggleFavorite,
+                )
+            }
                 .distinctUntilChanged()
                 .collect { snapshot ->
                     audioOutput.updateSystemMediaState(
@@ -432,9 +462,21 @@ private class IosAppContainer(
                         repeatMode = snapshot.repeatMode.name,
                         shuffleEnabled = snapshot.shuffleEnabled,
                         canChangePlaybackMode = snapshot.canChangePlaybackMode,
+                        isFavorite = snapshot.isFavorite,
+                        canToggleFavorite = snapshot.canToggleFavorite,
                     )
                 }
         }
+    }
+
+    private fun currentFavoriteTrack(session: PlaybackSession): MusicTrack? {
+        val activeTrackId = session.state.value.currentTrack?.id ?: return null
+        return playbackFeatureOwner.playbackState.value.currentTrack
+            ?.logicalPlaybackTrack()
+            ?.takeIf { it.id == activeTrackId }
+            ?: playbackFeatureOwner.transport.currentQueueTrack
+                ?.logicalPlaybackTrack()
+                ?.takeIf { it.id == activeTrackId }
     }
 
     private val searchAppPort by lazy {
@@ -555,4 +597,6 @@ private data class IosSystemMediaStateSnapshot(
     val repeatMode: RepeatMode,
     val shuffleEnabled: Boolean,
     val canChangePlaybackMode: Boolean,
+    val isFavorite: Boolean = false,
+    val canToggleFavorite: Boolean = false,
 )

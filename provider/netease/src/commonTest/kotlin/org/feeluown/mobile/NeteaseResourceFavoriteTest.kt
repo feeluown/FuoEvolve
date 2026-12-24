@@ -5,6 +5,8 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.feeluown.mobile.provider.core.InMemoryProviderCredentialStore
@@ -12,6 +14,65 @@ import org.feeluown.mobile.provider.core.network.ProviderHttpClient
 import org.feeluown.mobile.provider.netease.NeteaseProvider
 
 class NeteaseResourceFavoriteTest {
+    @Test
+    fun songFavoriteReadFailureIsNotReportedAsUnliked() = runTest {
+        val http = ProviderHttpClient(HttpClient(MockEngine) {
+            engine {
+                addHandler { request ->
+                    when (val path = request.url.encodedPath) {
+                        "/api/user/level" -> respond("""{"code":200,"data":{"userId":12345}}""")
+                        "/weapi/share/userprofile/info" -> respond("""{"code":200,"nickname":"tester"}""")
+                        "/weapi/song/like/get" -> respond("""{"code":403,"message":"登录失效"}""")
+                        else -> error("Unexpected request: $path")
+                    }
+                }
+            }
+        })
+        val provider = NeteaseProvider(http, InMemoryProviderCredentialStore())
+        provider.loginWithCookies("""{"MUSIC_U":"music-cookie"}""")
+        val track = MusicTrack("netease:42", "Song", "Artist", "", "netease", TrackSourceType.Provider)
+        assertFailsWith<ProviderOperationException> { provider.songFavoriteState(track) }
+        http.close()
+    }
+
+    @Test
+    fun songFavoritesReadBothIdLayoutsAndWriteLikes() = runTest {
+        var liked = false
+        val http = ProviderHttpClient(HttpClient(MockEngine) {
+            engine {
+                addHandler { request ->
+                    when (val path = request.url.encodedPath) {
+                        "/api/user/level" -> respond("""{"code":200,"data":{"userId":12345}}""")
+                        "/weapi/share/userprofile/info" -> respond("""{"code":200,"nickname":"tester"}""")
+                        "/weapi/song/like/get" -> respond(
+                            if (liked) """{"code":200,"data":{"ids":[42]}}""" else """{"code":200,"ids":[420]}""",
+                        )
+                        "/weapi/radio/like" -> {
+                            liked = !liked
+                            respond(if (liked) """{"code":200}""" else """{"success":true}""")
+                        }
+                        else -> error("Unexpected request: $path")
+                    }
+                }
+            }
+        })
+        val provider = NeteaseProvider(http, InMemoryProviderCredentialStore())
+        val track = MusicTrack("netease:42", "Song", "Artist", "", "netease", TrackSourceType.Provider)
+        assertTrue(provider.capabilities.canFavoriteSong && provider.capabilities.canUnfavoriteSong)
+        assertEquals(ProviderResourceState("netease", track.id), provider.songFavoriteState(track))
+        assertFalse(provider.setSongFavorite(track, true).success)
+        provider.loginWithCookies("""{"MUSIC_U":"music-cookie","__csrf":"csrf"}""")
+        assertEquals(ProviderResourceState("netease", track.id, canFavorite = true), provider.songFavoriteState(track))
+        assertTrue(provider.setSongFavorite(track, true).success)
+        assertEquals(
+            ProviderResourceState("netease", track.id, isFavorite = true, canUnfavorite = true),
+            provider.songFavoriteState(track),
+        )
+        assertTrue(provider.setSongFavorite(track, false).success)
+        assertFalse(liked)
+        http.close()
+    }
+
     @Test
     fun resourceFavoritesExposeStateAndMutationsForPlaylistArtistAndAlbum() = runTest {
         val requestedPaths = mutableListOf<String>()

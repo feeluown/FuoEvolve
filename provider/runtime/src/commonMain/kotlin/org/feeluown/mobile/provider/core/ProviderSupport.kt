@@ -380,6 +380,8 @@ abstract class BaseKotlinProvider(
     override suspend fun deletePlaylist(playlist: ProviderPlaylist): ProviderMutationResult = unsupported("当前音源不支持删除歌单")
     override suspend fun setSongDisliked(track: MusicTrack, disliked: Boolean): ProviderMutationResult =
         unsupported("当前音源不支持不喜欢操作")
+    override suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult =
+        unsupported("当前音源不支持红心操作")
 
     override suspend fun resourceState(resourceType: String, resourceId: String): ProviderResourceState =
         ProviderResourceState(providerId = id, resourceId = resourceId)
@@ -461,6 +463,10 @@ interface KotlinMusicProvider {
     suspend fun createPlaylist(name: String): ProviderMutationResult
     suspend fun deletePlaylist(playlist: ProviderPlaylist): ProviderMutationResult
     suspend fun setSongDisliked(track: MusicTrack, disliked: Boolean): ProviderMutationResult
+    suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState =
+        ProviderResourceState(providerId = track.source, resourceId = track.providerId ?: track.id)
+    suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult =
+        ProviderMutationResult(false, "当前音源不支持红心操作")
     suspend fun mediaItemTracks(item: MediaRef): List<MusicTrack>
     suspend fun mediaItemDetail(item: MediaRef, tracksOffset: Int, albumsOffset: Int, limit: Int): ProviderMediaItemDetail
     suspend fun similarTracks(track: MusicTrack): List<MusicTrack>
