@@ -196,7 +196,7 @@ fun PlayerControls(
     shuffleAvailable: Boolean = true,
     onShuffle: (() -> Unit)? = null,
     onRepeat: (() -> Unit)? = null,
-    sleepTimerAction: (@Composable () -> Unit)? = null,
+    favoriteAction: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = modifier.animateContentSize(animationSpec = FuoMotion.defaultSpatialSpec()),
@@ -245,7 +245,7 @@ fun PlayerControls(
             iconSize = if (compact) 24.dp else 26.dp,
         )
         if (!compact) {
-            sleepTimerAction?.invoke()
+            favoriteAction?.invoke()
             if (onRepeat != null) RepeatModeTextButton(repeatMode, onRepeat)
         }
     }

@@ -116,6 +116,10 @@ class CapabilityDelegatingProvider(
     override suspend fun deletePlaylist(playlist: ProviderPlaylist): ProviderMutationResult = library.deletePlaylist(playlist)
     override suspend fun setSongDisliked(track: MusicTrack, disliked: Boolean): ProviderMutationResult =
         library.setSongDisliked(track, disliked)
+    override suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState =
+        library.songFavoriteState(track)
+    override suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult =
+        library.setSongFavorite(track, favorite)
     override suspend fun resourceState(resourceType: String, resourceId: String): ProviderResourceState =
         library.resourceState(resourceType, resourceId)
     override suspend fun setResourceFavorite(

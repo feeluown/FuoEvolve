@@ -41,6 +41,8 @@ internal object YtMusicProviderDefinition {
         providerId = ID,
         providerName = NAME,
         canAddSongToPlaylist = true,
+        canFavoriteSong = true,
+        canUnfavoriteSong = true,
     )
 
     val features = listOf(

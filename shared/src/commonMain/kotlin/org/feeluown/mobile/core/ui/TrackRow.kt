@@ -31,11 +31,13 @@ import androidx.compose.material.icons.filled.MusicVideo
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -205,6 +207,8 @@ fun TrackAction(
     dislikedActionLabel: String,
     onShare: (() -> Unit)?,
     roundButton: Boolean = false,
+    onSleepTimer: (() -> Unit)? = null,
+    sleepTimerActive: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -342,6 +346,22 @@ fun TrackAction(
                     onOpenAlbum()
                 },
             )
+            if (onSleepTimer != null) {
+                DropdownMenuItem(
+                    text = { Text(if (sleepTimerActive) "睡眠定时（已开启）" else "睡眠定时") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Timer,
+                            contentDescription = null,
+                            tint = if (sleepTimerActive) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSleepTimer()
+                    },
+                )
+            }
             if (onShare != null) {
                 DropdownMenuItem(
                     text = { Text("分享") },

@@ -1,6 +1,7 @@
 package org.feeluown.mobile
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.map
 
 fun createProviderTrackActionPort(
     providerCatalogRepository: ProviderCatalogRepository,
@@ -32,4 +33,5 @@ fun createProviderTrackActionPort(
     setLoading = {},
     setMessage = {},
     onError = {},
+    providerContextUpdates = providerCatalog.uiState.map { Unit },
 )

@@ -45,6 +45,8 @@ internal object BilibiliProviderDefinition {
         providerName = NAME,
         canAddSongToPlaylist = true,
         canRemoveSongFromPlaylist = true,
+        canFavoriteSong = true,
+        canUnfavoriteSong = true,
     )
 
     val features = listOf(

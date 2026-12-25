@@ -16,6 +16,84 @@ import org.feeluown.mobile.provider.qqmusic.QQMusicCompositeProvider
 
 class QQMusicResourceFavoriteTest {
     @Test
+    fun songFavoritesUseMidForReadsAndNumericIdForWrites() = runTest {
+        var liked = false
+        val http = ProviderHttpClient(HttpClient(MockEngine) {
+            engine {
+                addHandler { request ->
+                    when (val path = request.url.encodedPath) {
+                        "/v8/fcg-bin/fcg_play_single_song.fcg" -> {
+                            assertEquals("songMid", request.url.parameters["songmid"])
+                            respond(if (liked) """{"songlist":[{"id":42}]}""" else """{"data":[{"id":42}]}""")
+                        }
+                        "/cgi-bin/musicu.fcg" -> {
+                            val data = request.url.parameters["data"].orEmpty()
+                            if ("IsSongFanByMid" in data) {
+                                assertTrue("music.musicasset.SongFavRead" in data && "songMid" in data)
+                                respond("""{"req_0":{"code":0,"data":{"m_fan":{"songMid":$liked}}}}""")
+                            } else {
+                                assertTrue("music.musicasset.PlaylistDetailWrite" in data)
+                                assertTrue(""""dirId":201""" in data && """"songId":42""" in data)
+                                assertTrue((if (liked) "DelSonglist" else "AddSonglist") in data)
+                                liked = !liked
+                                respond("""{"req_0":{"code":0}}""")
+                            }
+                        }
+                        else -> error("Unexpected request: $path")
+                    }
+                }
+            }
+        })
+        val store = InMemoryProviderCredentialStore()
+        val provider = QQMusicCompositeProvider(ProviderRuntimeDependencies(http, store))
+        val track = MusicTrack("local", "Song", "Artist", "", "qqmusic", TrackSourceType.Provider, providerId = "qqmusic:songMid")
+        assertTrue(provider.capabilities.canFavoriteSong && provider.capabilities.canUnfavoriteSong)
+        assertFalse(provider.setSongFavorite(track, true).success)
+        store.write("qqmusic", ProviderCredentials(cookies = mapOf("uin" to "123456")))
+        assertEquals(ProviderResourceState("qqmusic", "qqmusic:songMid", canFavorite = true), provider.songFavoriteState(track))
+        assertTrue(provider.setSongFavorite(track, true).success)
+        assertEquals(
+            ProviderResourceState("qqmusic", "qqmusic:songMid", isFavorite = true, canUnfavorite = true),
+            provider.songFavoriteState(track),
+        )
+        assertTrue(provider.setSongFavorite(track, false).success)
+        assertFalse(liked)
+        http.close()
+    }
+
+    @Test
+    fun songFavoriteStateAcceptsIntegerFlags() = runTest {
+        var flag = "1"
+        val http = ProviderHttpClient(HttpClient(MockEngine) {
+            engine {
+                addHandler { request ->
+                    when (val path = request.url.encodedPath) {
+                        "/cgi-bin/musicu.fcg" -> {
+                            val data = request.url.parameters["data"].orEmpty()
+                            assertTrue("IsSongFanByMid" in data)
+                            respond("""{"req_0":{"code":0,"data":{"m_fan":{"songMid":$flag}}}}""")
+                        }
+                        else -> error("Unexpected request: $path")
+                    }
+                }
+            }
+        })
+        val store = InMemoryProviderCredentialStore()
+        val provider = QQMusicCompositeProvider(ProviderRuntimeDependencies(http, store))
+        val track = MusicTrack("local", "Song", "Artist", "", "qqmusic", TrackSourceType.Provider, providerId = "qqmusic:songMid")
+        store.write("qqmusic", ProviderCredentials(cookies = mapOf("uin" to "123456")))
+        assertEquals(
+            ProviderResourceState("qqmusic", "qqmusic:songMid", isFavorite = true, canUnfavorite = true),
+            provider.songFavoriteState(track),
+        )
+        flag = "0"
+        assertEquals(ProviderResourceState("qqmusic", "qqmusic:songMid", canFavorite = true), provider.songFavoriteState(track))
+        flag = "false"
+        assertEquals(ProviderResourceState("qqmusic", "qqmusic:songMid", canFavorite = true), provider.songFavoriteState(track))
+        http.close()
+    }
+
+    @Test
     fun resourceFavoritesUseLibraryStateAndWriteEndpoints() = runTest {
         val requestedOperations = mutableListOf<String>()
         val http = ProviderHttpClient(

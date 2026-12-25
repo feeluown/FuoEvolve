@@ -314,6 +314,19 @@ class KotlinProviderRepository :
     override suspend fun setSongDisliked(track: MusicTrack, disliked: Boolean): ProviderMutationResult =
         requireProvider(track.source).setSongDisliked(track, disliked)
 
+    override suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState {
+        val resourceId = track.providerId ?: track.id
+        val providerId = track.source.ifBlank { splitResourceId(resourceId).first }
+        if (providerId !in providerMap) return ProviderResourceState(providerId, resourceId)
+        return requireProvider(providerId).songFavoriteState(track)
+    }
+
+    override suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult {
+        val providerId = track.source.ifBlank { splitResourceId(track.providerId ?: track.id).first }
+        if (providerId !in providerMap) return ProviderMutationResult(false, "当前音源不支持红心操作")
+        return requireProvider(providerId).setSongFavorite(track, favorite)
+    }
+
     override suspend fun resourceState(resourceType: String, resourceId: String): ProviderResourceState {
         val providerId = providerIdForResource(resourceType, resourceId)
         return providerMap[providerId]?.value?.resourceState(resourceType, resourceId)

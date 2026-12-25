@@ -136,6 +136,10 @@ interface ProviderCatalogRepository {
 
 /** Provider library/resource mutation surface. */
 interface ProviderLibraryRepository {
+    suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState =
+        ProviderResourceState(providerId = track.source, resourceId = track.providerId ?: track.id)
+    suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult =
+        ProviderMutationResult(false, "当前音源不支持红心操作")
     suspend fun playlistOperationTargets(track: MusicTrack): List<ProviderPlaylist> = emptyList()
     suspend fun addTrackToPlaylist(playlist: ProviderPlaylist, track: MusicTrack): ProviderMutationResult =
         ProviderMutationResult(false, "")

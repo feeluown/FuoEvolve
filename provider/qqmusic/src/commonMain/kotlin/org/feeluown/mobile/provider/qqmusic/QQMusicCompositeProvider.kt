@@ -66,6 +66,8 @@ internal class QQMusicCompositeProvider(
         canUnfavoriteArtist = true,
         canFavoriteAlbum = true,
         canUnfavoriteAlbum = true,
+        canFavoriteSong = true,
+        canUnfavoriteSong = true,
     )
     override val features: List<ProviderFeature> = (content.features + MINE_FEATURES).distinctBy { it.id }
 
@@ -211,6 +213,11 @@ internal class QQMusicCompositeProvider(
     override suspend fun videoPlaybackPayload(video: org.feeluown.mobile.ProviderVideo) = content.videoPlaybackPayload(video)
     override suspend fun resourceState(resourceType: String, resourceId: String) =
         userLibrary.resourceState(resourceType, resourceId)
+    override suspend fun songFavoriteState(track: MusicTrack) = userLibrary.songFavoriteState(track)
+
+    override suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean) =
+        userLibrary.setSongFavorite(track, favorite)
+
     override suspend fun setResourceFavorite(resourceType: String, resourceId: String, favorite: Boolean) =
         userLibrary.setResourceFavorite(resourceType, resourceId, favorite)
 

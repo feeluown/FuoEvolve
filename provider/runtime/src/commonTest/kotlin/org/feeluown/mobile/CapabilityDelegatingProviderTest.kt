@@ -38,6 +38,8 @@ class CapabilityDelegatingProviderTest {
         provider.resolve(track, "high")
         provider.loadFeature(feature, 0, 20)
         provider.createPlaylist("new")
+        assertEquals(ProviderResourceState("library", track.id), provider.songFavoriteState(track))
+        assertEquals(ProviderMutationResult(true, "library"), provider.setSongFavorite(track, true))
         provider.playlistDetail(playlist, 0, 20)
 
         assertEquals(listOf("initialize"), base.calls)
@@ -45,7 +47,7 @@ class CapabilityDelegatingProviderTest {
         assertEquals(listOf("authState"), account.calls)
         assertEquals(listOf("resolve"), playback.calls)
         assertEquals(listOf("loadFeature", "playlistDetail"), content.calls)
-        assertEquals(listOf("createPlaylist"), library.calls)
+        assertEquals(listOf("createPlaylist", "songFavoriteState", "setSongFavorite:true"), library.calls)
     }
 }
 
@@ -196,6 +198,16 @@ private class RecordingProvider(
     override suspend fun videoPlaybackPayload(video: ProviderVideo): VideoPlaybackPayload {
         calls += "videoPlaybackPayload"
         return VideoPlaybackPayload(video)
+    }
+
+    override suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState {
+        calls += "songFavoriteState"
+        return ProviderResourceState(marker, track.providerId ?: track.id)
+    }
+
+    override suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult {
+        calls += "setSongFavorite:$favorite"
+        return ProviderMutationResult(true, marker)
     }
 
     override suspend fun resourceState(resourceType: String, resourceId: String): ProviderResourceState {

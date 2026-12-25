@@ -39,16 +39,21 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -355,7 +361,7 @@ private fun RuntimePlayerTransport(
             shuffleEnabled = queue.isShuffleEnabled,
             shuffleAvailable = !queue.isFmQueueActive,
             onShuffle = queue::toggleShuffle,
-            sleepTimerAction = { RuntimeSleepTimerAction() },
+            favoriteAction = { RuntimeSongFavoriteAction(presentation.currentTrack) },
         )
     }
 }
@@ -545,6 +551,8 @@ private fun RuntimeNowPlayingTrackAction(track: MusicTrack) {
     val localActions = LocalLocalMusicActionPort.current
     val onShare = LocalShareHandler.current
     val sharePayload = track.toSharePayload()
+    val sleepTimer = LocalPlaybackSleepTimerPort.current
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
     TrackAction(
         track = track,
         downloadState = downloads.downloadStates[track.id],
@@ -581,7 +589,12 @@ private fun RuntimeNowPlayingTrackAction(track: MusicTrack) {
         dislikedActionLabel = "不喜欢",
         onShare = sharePayload?.let { payload -> { onShare(payload) } },
         roundButton = false,
+        onSleepTimer = { showSleepTimerSheet = true },
+        sleepTimerActive = sleepTimer.sleepTimerState.mode != SleepTimerMode.Off,
     )
+    if (showSleepTimerSheet) {
+        RuntimeSleepTimerBottomSheet(onDismiss = { showSleepTimerSheet = false })
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -838,25 +851,41 @@ private fun RuntimeQueueList(
 }
 
 @Composable
-private fun RuntimeSleepTimerAction() {
-    val sleepTimer = LocalPlaybackSleepTimerPort.current
-    var showSheet by remember { mutableStateOf(false) }
-    val timerState = sleepTimer.sleepTimerState
-    val isActive = timerState.mode != SleepTimerMode.Off
-    val contentDescription = when (timerState.mode) {
-        SleepTimerMode.Off -> "睡眠定时"
-        SleepTimerMode.Duration -> "睡眠定时，剩余 ${runtimeFormatSleepTimerRemaining(timerState.remainingMs ?: 0L)}"
-        SleepTimerMode.EndOfTrack -> "当前曲目结束后暂停"
+private fun RuntimeSongFavoriteAction(track: MusicTrack?) {
+    val providerActions = LocalProviderTrackActionPort.current
+    val favoriteState by providerActions.songFavoriteState.collectAsStateWithLifecycle()
+    val canToggle = track != null && providerActions.canToggleSongFavorite(track)
+    LaunchedEffect(track?.id, canToggle) {
+        track?.let(providerActions::loadSongFavorite)
     }
-    Box {
-        RoundControlButton(
-            imageVector = Icons.Filled.Timer,
-            contentDescription = contentDescription,
-            onClick = { showSheet = true },
-            selected = isActive,
+    val state = if (track != null && favoriteState.trackId == track.id) favoriteState else SongFavoriteUiState()
+    val isFavorite = canToggle && state.isFavorite
+    val busy = state.isLoading || state.isPending
+    val enabled = canToggle && !busy && (!state.isLoaded || state.canFavorite || state.canUnfavorite)
+    val contentDescription = if (isFavorite) "取消喜欢" else "喜欢"
+    val onClick = { track?.let(providerActions::toggleSongFavorite); Unit }
+    val colors = if (isFavorite) {
+        IconButtonDefaults.filledIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
         )
-        if (showSheet) {
-            RuntimeSleepTimerBottomSheet(onDismiss = { showSheet = false })
+    } else {
+        IconButtonDefaults.filledTonalIconButtonColors()
+    }
+    FilledIconButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors = colors,
+        modifier = Modifier.size(48.dp),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+        } else {
+            Icon(
+                imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }

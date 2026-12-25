@@ -47,6 +47,8 @@ data class ProviderCapabilities(
     val canUnfavoriteArtist: Boolean = false,
     val canFavoriteAlbum: Boolean = false,
     val canUnfavoriteAlbum: Boolean = false,
+    val canFavoriteSong: Boolean = false,
+    val canUnfavoriteSong: Boolean = false,
 )
 
 data class ProviderResourceState(

@@ -19,6 +19,75 @@ import org.feeluown.mobile.provider.ytmusic.YtMusicProvider
 
 class YtMusicContentProviderTest {
     @Test
+    fun songFavoritesUseAuthenticatedNextAndReportMutationErrors() = runTest {
+        val store = InMemoryProviderCredentialStore()
+        var status = "INDIFFERENT"
+        val fixture = fixture(store) { request ->
+            assertEquals("test-header", request.headers["Authorization"])
+            assertEquals(HttpMethod.Post, request.method)
+            when {
+                "/youtubei/v1/next?" in request.url -> """{"buttons":[{"likeButtonRenderer":{"likeStatus":"$status"}}]}"""
+                "/youtubei/v1/like/like?" in request.url -> {
+                    assertTrue(""""target":{"videoId":"song1"}""" in request.body)
+                    status = "LIKE"
+                    "{}"
+                }
+                "/youtubei/v1/like/removelike?" in request.url -> """{"error":{"code":403}}"""
+                else -> error("Unexpected request")
+            }
+        }
+        val provider = fixture.provider
+        val track = testTrack("song1")
+        assertTrue(provider.capabilities.canFavoriteSong && provider.capabilities.canUnfavoriteSong)
+        assertEquals(ProviderResourceState("ytmusic", track.id), provider.songFavoriteState(track))
+        assertFalse(provider.setSongFavorite(track, true).success)
+        assertTrue(fixture.requests.isEmpty())
+        store.write("ytmusic", ProviderCredentials(authorization = "test-header"))
+        assertEquals(ProviderResourceState("ytmusic", track.id, canFavorite = true), provider.songFavoriteState(track))
+        assertTrue(provider.setSongFavorite(track, true).success)
+        assertEquals(
+            ProviderResourceState("ytmusic", track.id, isFavorite = true, canUnfavorite = true),
+            provider.songFavoriteState(track),
+        )
+        assertFalse(provider.setSongFavorite(track, false).success)
+        fixture.close()
+    }
+
+    @Test
+    fun songFavoritesPreferOAuthForRatingAndRemoval() = runTest {
+        val store = InMemoryProviderCredentialStore()
+        store.write(
+            "ytmusic",
+            ProviderCredentials(
+                authorization = "browser",
+                oauthAccessToken = "test-access",
+                oauthClientId = "test-client",
+                oauthClientSecret = "test-secret",
+                oauthExpiresAtMillis = Long.MAX_VALUE / 2,
+            ),
+        )
+        val fixture = fixture(store) { request ->
+            assertEquals("Bearer test-access", request.headers["Authorization"])
+            when (request.method) {
+                HttpMethod.Get -> {
+                    assertEquals("https://www.googleapis.com/youtube/v3/videos/getRating?id=song1", request.url)
+                    """{"items":[{"rating":"like"}]}"""
+                }
+                HttpMethod.Post -> {
+                    assertTrue("/youtubei/v1/like/removelike?" in request.url)
+                    assertTrue("X-Goog-Request-Time" in request.headers)
+                    "{}"
+                }
+                else -> error("Unexpected method")
+            }
+        }
+        val track = testTrack("song1")
+        assertTrue(fixture.provider.songFavoriteState(track).isFavorite)
+        assertTrue(fixture.provider.setSongFavorite(track, false).success)
+        fixture.close()
+    }
+
+    @Test
     fun searchMapsAllSupportedContentTypes() = runTest {
         val fixture = fixture { request ->
             if (request.url.contains("/youtubei/v1/search")) SEARCH_RESPONSE else "{}"

@@ -10,6 +10,20 @@ private val EMPTY_PLAYLIST_TARGET_PICKER_FLOW: StateFlow<PlaylistTargetPickerUiS
     MutableStateFlow(PlaylistTargetPickerUiState())
 private val EMPTY_ARTIST_TARGET_PICKER_FLOW: StateFlow<ArtistTargetPickerUiState> =
     MutableStateFlow(ArtistTargetPickerUiState())
+private val EMPTY_SONG_FAVORITE_FLOW: StateFlow<SongFavoriteUiState> =
+    MutableStateFlow(SongFavoriteUiState())
+
+/** Favorite (heart) state of the current provider track; only meaningful when [trackId] matches the track shown. */
+data class SongFavoriteUiState(
+    val trackId: String = "",
+    val isFavorite: Boolean = false,
+    val canFavorite: Boolean = false,
+    val canUnfavorite: Boolean = false,
+    val isLoading: Boolean = false,
+    val isPending: Boolean = false,
+    /** True only after a successful state fetch (or toggle); false after reset or load failure. */
+    val isLoaded: Boolean = false,
+)
 
 data class PlaylistTargetPickerUiState(
     val track: MusicTrack? = null,
@@ -86,6 +100,8 @@ interface ProviderTrackActionPort {
         get() = EMPTY_ARTIST_TARGET_PICKER_FLOW
     val feedback: StateFlow<String?>
         get() = EMPTY_FEEDBACK_FLOW
+    val songFavoriteState: StateFlow<SongFavoriteUiState>
+        get() = EMPTY_SONG_FAVORITE_FLOW
 
     fun openTrackArtist(track: MusicTrack)
     fun closeArtistTargetPicker() = Unit
@@ -94,6 +110,9 @@ interface ProviderTrackActionPort {
     fun openOriginalTrackDetail(track: MusicTrack)
     fun canSetSongDisliked(track: MusicTrack): Boolean
     fun setSongDisliked(track: MusicTrack)
+    fun canToggleSongFavorite(track: MusicTrack): Boolean = false
+    fun loadSongFavorite(track: MusicTrack) = Unit
+    fun toggleSongFavorite(track: MusicTrack) = Unit
     fun dismissFeedback(feedback: String) = Unit
 }
 

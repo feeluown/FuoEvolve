@@ -2,11 +2,13 @@ package org.feeluown.mobile.provider.netease
 
 import io.ktor.http.Parameters
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.feeluown.mobile.AudioQualityPolicy
+import org.feeluown.mobile.MusicTrack
 import org.feeluown.mobile.PlaybackPayload
 import org.feeluown.mobile.ProviderAuthState
 import org.feeluown.mobile.ProviderCapabilities
@@ -34,6 +36,7 @@ import org.feeluown.mobile.provider.core.KotlinMusicProvider
 import org.feeluown.mobile.provider.core.ProviderCredentials
 import org.feeluown.mobile.provider.core.ProviderCredentialStore
 import org.feeluown.mobile.provider.core.array
+import org.feeluown.mobile.provider.core.asLong
 import org.feeluown.mobile.provider.core.asObject
 import org.feeluown.mobile.provider.core.asString
 import org.feeluown.mobile.provider.core.boolean
@@ -403,6 +406,39 @@ class NeteaseProvider(
             }
         }
         return result
+    }
+
+    override suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState {
+        val resourceId = track.providerId ?: track.id
+        val state = ProviderResourceState(ID, resourceId)
+        val identifier = rawIdentifier(resourceId).toLongOrNull() ?: return state
+        if (currentCredentials()?.let(::credentialsArePresent) != true) return state
+        val uid = currentUserId() ?: return state
+        val root = neteaseWeApiPost("$BASE/weapi/song/like/get", """{"uid":"$uid"}""")
+        val ids = root["ids"] as? JsonArray ?: root.obj("data")?.get("ids") as? JsonArray
+            ?: throw providerContractException(ID, "网易云音乐喜欢列表缺少歌曲编号")
+        val favorite = ids.any { it.asLong() == identifier }
+        return state.copy(isFavorite = favorite, canFavorite = !favorite, canUnfavorite = favorite)
+    }
+
+    override suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult {
+        val identifier = rawIdentifier(track.providerId ?: track.id).toLongOrNull()
+            ?: return ProviderMutationResult(false, "无法读取网易云音乐歌曲编号")
+        if (!authState().isLoggedIn) return ProviderMutationResult(false, "请先登录网易云音乐")
+        val root = neteaseWeApiPost(
+            "$BASE/weapi/radio/like",
+            """{"alg":"itembased","trackId":"$identifier","like":$favorite,"time":3,"csrf_token":"${csrfToken().jsonString()}"}""",
+            ProviderRequestKind.Mutation,
+        )
+        val success = root.int("code") == 200 || root.boolean("success")
+        return ProviderMutationResult(
+            success,
+            when {
+                !success -> root.string("message").ifBlank { root.string("msg").ifBlank { "网易云音乐红心操作失败" } }
+                favorite -> "已添加到我喜欢的音乐"
+                else -> "已取消喜欢"
+            },
+        )
     }
 
     override suspend fun resourceState(resourceType: String, resourceId: String): ProviderResourceState {
@@ -1055,6 +1091,8 @@ class NeteaseProvider(
             canUnfavoriteArtist = true,
             canFavoriteAlbum = true,
             canUnfavoriteAlbum = true,
+            canFavoriteSong = true,
+            canUnfavoriteSong = true,
         )
         val FEATURES = listOf(
             ProviderFeature("netease_daily_songs", ID, NAME, "每日推荐歌曲", ProviderFeatureCategory.Recommend, ProviderContentType.Songs, true),

@@ -2,7 +2,9 @@ package org.feeluown.mobile.provider.qqmusic
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
+import org.feeluown.mobile.MusicTrack
 import org.feeluown.mobile.ProviderContentSection
 import org.feeluown.mobile.ProviderFailureKind
 import org.feeluown.mobile.ProviderFeature
@@ -27,6 +29,7 @@ import org.feeluown.mobile.provider.core.obj
 import org.feeluown.mobile.provider.core.parseCookies
 import org.feeluown.mobile.provider.core.playlistKey
 import org.feeluown.mobile.provider.core.providerJson
+import org.feeluown.mobile.provider.core.splitResourceId
 import org.feeluown.mobile.provider.core.string
 import org.feeluown.mobile.provider.core.stringOrNull
 import org.feeluown.mobile.provider.core.network.ProviderHttpClient
@@ -48,6 +51,50 @@ internal class QQMusicUserLibrary(
     private val sessionManager: QQMusicSessionManager? = null,
 ) {
     suspend fun userName(): String? = runCatching { snapshot().userName }.getOrNull()
+
+    private fun songMid(resourceId: String): String =
+        splitResourceId(resourceId).second.ifBlank { resourceId.substringAfterLast(':') }
+
+    suspend fun songFavoriteState(track: MusicTrack): ProviderResourceState {
+        val resourceId = track.providerId ?: track.id
+        val state = ProviderResourceState(ID, resourceId)
+        val songMid = songMid(resourceId)
+        if (songMid.isBlank() || credentials.read(ID) == null) return state
+        val root = rpc(
+            """{"req_0":{"module":"music.musicasset.SongFavRead","method":"IsSongFanByMid","param":{"v_songMid":[${jsonString(songMid)}]}}}""",
+        )
+        val fan = rpcData(root, "req_0").obj("m_fan")?.get(songMid)
+        val favorite = (fan as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.content.toIntOrNull() == 1) } ?: false
+        return state.copy(isFavorite = favorite, canFavorite = !favorite, canUnfavorite = favorite)
+    }
+
+    suspend fun setSongFavorite(track: MusicTrack, favorite: Boolean): ProviderMutationResult {
+        if (credentials.read(ID) == null) return ProviderMutationResult(false, "请先登录 QQ 音乐")
+        val songMid = songMid(track.providerId ?: track.id)
+        if (songMid.isBlank()) return ProviderMutationResult(false, "无法读取 QQ 音乐歌曲编号")
+        val detail = http.getText(
+            providerId = ID,
+            url = "$BASE/v8/fcg-bin/fcg_play_single_song.fcg?songmid=${encodeUrlComponent(songMid)}&format=json",
+            headers = authenticatedHeaders("https://y.qq.com/"),
+        ).value.let { providerJson.parseToJsonElement(it).asObject() }
+        val songId = detail.array("data").firstOrNull()?.asObject()?.long("id")
+            ?: detail.array("songlist").firstOrNull()?.asObject()?.long("id")
+            ?: return ProviderMutationResult(false, "无法读取 QQ 音乐歌曲编号")
+        val method = if (favorite) "AddSonglist" else "DelSonglist"
+        val root = rpc(
+            """{"req_0":{"method":"$method","module":"music.musicasset.PlaylistDetailWrite","param":{"dirId":$FAVORITE_DIR_ID,"v_songInfo":[{"songId":$songId,"songType":0}]}}}""",
+            ProviderRequestKind.Mutation,
+        )
+        val success = root.obj("req_0")?.int("code") == 0
+        return ProviderMutationResult(
+            success,
+            when {
+                !success -> "QQ 音乐红心操作失败"
+                favorite -> "已添加到我喜欢的音乐"
+                else -> "已取消喜欢"
+            },
+        )
+    }
 
     suspend fun resourceState(resourceType: String, resourceId: String): ProviderResourceState {
         val type = normalizeFavoriteResourceType(resourceType)

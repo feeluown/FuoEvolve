@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -473,6 +474,12 @@ internal class AndroidAppContainer(
             override fun next() = session.next()
             override fun setRepeatMode(mode: RepeatMode) = session.setRepeatMode(mode)
             override fun setShuffleEnabled(enabled: Boolean) = session.setShuffleEnabled(enabled)
+            override fun toggleSongFavorite() {
+                val track = currentFavoriteTrack(session) ?: return
+                if (providerTrackActionPort.canToggleSongFavorite(track)) {
+                    providerTrackActionPort.toggleSongFavorite(track)
+                }
+            }
         }
 
         appScope.launch {
@@ -483,6 +490,36 @@ internal class AndroidAppContainer(
                     repeatMode = repeatMode,
                     shuffleEnabled = shuffleEnabled,
                     canChangePlaybackMode = canChangePlaybackMode,
+                )
+            }
+        }
+
+        appScope.launch {
+            combine(
+                session.state.map { it.currentTrack?.id }.distinctUntilChanged(),
+                playbackFeatureOwner.playbackState.map { it.currentTrack?.logicalPlaybackTrack() }.distinctUntilChanged(),
+            ) { activeTrackId, ownerTrack ->
+                if (activeTrackId != null && ownerTrack?.id == activeTrackId) ownerTrack else null
+            }.distinctUntilChanged { old, new -> old?.id == new?.id }
+                .collect { track ->
+                    if (track != null) {
+                        providerTrackActionPort.loadSongFavorite(track)
+                    } else {
+                        FuoPlaybackService.updateSongFavoriteState(isFavorite = false, canToggleFavorite = false)
+                    }
+                }
+        }
+
+        appScope.launch {
+            combine(
+                session.state.map { it.currentTrack?.id }.distinctUntilChanged(),
+                providerTrackActionPort.songFavoriteState,
+            ) { currentTrackId, favoriteState ->
+                resolvePlaybackFavoriteSnapshot(currentTrackId, favoriteState)
+            }.distinctUntilChanged().collect { snapshot ->
+                FuoPlaybackService.updateSongFavoriteState(
+                    isFavorite = snapshot.isFavorite,
+                    canToggleFavorite = snapshot.canToggleFavorite,
                 )
             }
         }
@@ -511,6 +548,16 @@ internal class AndroidAppContainer(
             }
         }
         return session
+    }
+
+    private fun currentFavoriteTrack(session: PlaybackSession): MusicTrack? {
+        val activeTrackId = session.state.value.currentTrack?.id ?: return null
+        return playbackFeatureOwner.playbackState.value.currentTrack
+            ?.logicalPlaybackTrack()
+            ?.takeIf { it.id == activeTrackId }
+            ?: playbackFeatureOwner.transport.currentQueueTrack
+                ?.logicalPlaybackTrack()
+                ?.takeIf { it.id == activeTrackId }
     }
 
     override fun close() {
