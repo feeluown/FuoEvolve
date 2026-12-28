@@ -1,13 +1,44 @@
 name: iOS Tests
 
 "on":
-  workflow_call:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+      - converted_to_draft
+    paths:
+      - "shared/**"
+      - "core/**"
+      - "feature/**"
+      - "playback/**"
+      - "provider/**"
+      - "persistence/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - "gradlew"
+      - "gradlew.bat"
+      - "iosApp/**"
+      - ".github/workflows/ios-tests.yml"
+  push:
+    branches:
+      - master
+    tags:
+      - "[0-9]*"
+  workflow_dispatch:
     inputs:
       checkout_ref:
         description: Git ref or SHA to test
         required: false
         default: ""
         type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/master' }}
 
 permissions:
   contents: read

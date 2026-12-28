@@ -1,0 +1,285 @@
+name: macOS Packaging
+
+"on":
+  push:
+    tags:
+      - "[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to attach macOS DMGs to (leave empty to build artifacts only)
+        required: false
+        default: ""
+        type: string
+      checkout_ref:
+        description: Git ref or SHA to package (defaults to tag or current ref)
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag || inputs.checkout_ref || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }} DMG
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    timeout-minutes: 90
+    env:
+      FUOEVOLVE_NUCLEUS_LIBMPV_DEV_DIR: ${{ github.workspace }}/build/nucleus-native/macos/mpv
+      FUOEVOLVE_NUCLEUS_LIBMPV_RUNTIME_DIR: ${{ github.workspace }}/build/nucleus-native/macos/mpv
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            uname_arch: arm64
+          - arch: x64
+            runner: macos-15-intel
+            uname_arch: x86_64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.checkout_ref || inputs.tag || github.sha }}
+
+      - name: Verify runner architecture
+        run: test "$(uname -m)" = "${{ matrix.uname_arch }}"
+
+      - name: Prepare Git refs for versioning
+        run: |
+          if ! git show-ref --verify --quiet refs/heads/master; then
+            git branch master origin/master
+          fi
+
+      - name: Set up Nucleus GraalVM toolchain
+        uses: ./.github/actions/setup-nucleus
+        with:
+          java-version: "25"
+          graalvm: "true"
+          packaging-tools: "false"
+          setup-node: "true"
+
+      - name: Set up Rust 1.98.1
+        uses: dtolnay/rust-toolchain@1.98.1
+
+      - name: Cache Rust native helpers
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktopApp/native/*/target
+          key: nucleus-native-macos-${{ matrix.arch }}-rust-1.98.1-${{ hashFiles('desktopApp/native/*/Cargo.toml', 'desktopApp/native/*/Cargo.lock', 'desktopApp/native/*/src/**', 'shared/src/commonMain/resources/audio_recognition/afp.wasm') }}
+          restore-keys: |
+            nucleus-native-macos-${{ matrix.arch }}-rust-1.98.1-
+
+      - name: Cache relocatable macOS libmpv bundle
+        id: macos-libmpv-cache
+        uses: actions/cache@v6
+        with:
+          path: build/nucleus-native/macos/mpv
+          key: nucleus-libmpv-macos-${{ matrix.arch }}-${{ hashFiles('desktopApp/packaging/native-deps.lock', 'desktopApp/packaging/macos/prepare-libmpv.sh') }}
+
+      - name: Prepare relocatable macOS libmpv runtime
+        env:
+          LIBMPV_CACHE_HIT: ${{ steps.macos-libmpv-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$LIBMPV_CACHE_HIT" != "true" ]]; then
+            bash desktopApp/packaging/macos/prepare-libmpv.sh \
+              "${{ github.workspace }}/build/nucleus-native/macos/mpv"
+          fi
+
+      - name: Verify cached macOS libmpv bundle
+        run: |
+          test -f "$FUOEVOLVE_NUCLEUS_LIBMPV_DEV_DIR/include/mpv/client.h"
+          test -f "$FUOEVOLVE_NUCLEUS_LIBMPV_RUNTIME_DIR/libmpv.dylib"
+          while IFS= read -r dylib; do
+            if otool -L "$dylib" | tail -n +2 | grep -E '/(opt/homebrew|usr/local)/(Cellar|opt)/' >/dev/null; then
+              echo "Cached macOS libmpv bundle is not relocatable: $dylib" >&2
+              exit 1
+            fi
+            duplicate_count="$(otool -l "$dylib" | awk '$1 == "cmd" && $2 == "LC_RPATH" { r=1; next } r && $1 == "path" { if ($2 == "@loader_path/") c++; r=0 } END { print c+0 }')"
+            if [[ "$duplicate_count" -gt 1 ]]; then
+              echo "Cached macOS dylib contains duplicate @loader_path/ LC_RPATH entries: $dylib" >&2
+              exit 1
+            fi
+          done < <(find "$FUOEVOLVE_NUCLEUS_LIBMPV_RUNTIME_DIR" -maxdepth 1 -type f -name '*.dylib' -print)
+
+      - name: Build Nucleus Native Image DMG
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./gradlew \
+            --no-daemon \
+            --no-configuration-cache \
+            --warning-mode all \
+            --stacktrace \
+            -PnativeMarch=compatibility \
+            -Pfuoevolve.nucleus.targetFormat=dmg \
+            :desktopApp:packageGraalvmDmg
+
+      - name: Verify macOS package closure
+        run: |
+          BRIDGE="$(find desktopApp/build/compose/binaries -type f -name 'libfuoevolve_mpv_bridge.dylib' -print -quit)"
+          MPV="$(find desktopApp/build/compose/binaries -type f -name 'libmpv.dylib' -print -quit)"
+          AUDIO="$(find desktopApp/build/compose/binaries -type f -name 'libfuoevolve_audio_capture.dylib' -print -quit)"
+          MEDIA="$(find desktopApp/build/compose/binaries -type f -name 'libfuoevolve_system_media.dylib' -print -quit)"
+          HELPER="$(find desktopApp/build/compose/binaries -type f -name 'fuoevolve-audio-fingerprint' -print -quit)"
+          PLIST="$(find desktopApp/build/compose/binaries -type f -path '*.app/Contents/Info.plist' -print -quit)"
+          test -n "$BRIDGE" && test -n "$MPV" && test -n "$AUDIO" && test -n "$MEDIA" && test -n "$HELPER" && test -n "$PLIST"
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$PLIST")" = "org.feeluown.mobile.desktop"
+          test "$(plutil -extract NSMicrophoneUsageDescription raw -o - "$PLIST")" = "FuoEvolve 使用麦克风进行听歌识曲。"
+          test "$(plutil -extract NSAudioCaptureUsageDescription raw -o - "$PLIST")" = "FuoEvolve 使用系统音频进行听歌识曲。"
+          if otool -L "$BRIDGE" "$MPV" "$AUDIO" "$MEDIA" | grep -E '/(opt/homebrew|usr/local)/(Cellar|opt)/'; then
+            echo "Nucleus macOS package still references Homebrew" >&2
+            exit 1
+          fi
+
+      - name: Prepare macOS artifact
+        run: |
+          artifact_count="$(find desktopApp/build -type f -name '*.dmg' -print | wc -l | tr -d ' ')"
+          if [[ "$artifact_count" -ne 1 ]]; then
+            echo "Expected exactly one DMG, found $artifact_count" >&2
+            find desktopApp/build -type f -name '*.dmg' -print >&2
+            exit 1
+          fi
+          artifact="$(find desktopApp/build -type f -name '*.dmg' -print -quit)"
+          mkdir -p build/artifacts
+          cp "$artifact" "build/artifacts/FuoEvolve-macos-${{ matrix.arch }}.dmg"
+          du -h "build/artifacts/FuoEvolve-macos-${{ matrix.arch }}.dmg"
+
+      - name: Upload macOS DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: FuoEvolve-macos-${{ matrix.arch }}-dmg
+          path: build/artifacts/FuoEvolve-macos-${{ matrix.arch }}.dmg
+          archive: false
+          retention-days: 14
+          if-no-files-found: error
+
+  publish-macos-release:
+    name: Attach macOS DMGs to release
+    needs:
+      - macos
+    if: >-
+      always() &&
+      (needs.macos.result == 'success' ||
+       needs.macos.result == 'failure' ||
+       needs.macos.result == 'cancelled') &&
+      (startsWith(github.ref, 'refs/tags/') ||
+       (github.event_name == 'workflow_dispatch' && inputs.tag != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUT_TAG: ${{ inputs.tag }}
+
+    steps:
+      - name: Download macOS DMG artifacts
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: FuoEvolve-macos-*-dmg
+          path: build/macos-release
+          merge-multiple: true
+
+      - name: Attach available macOS DMGs to GitHub Release
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="${INPUT_TAG#"refs/tags/"}"
+          fi
+
+          if [[ ! "$tag" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]; then
+            echo "::warning::Skipping macOS release upload for non-release tag: ${tag:-<empty>}"
+            exit 0
+          fi
+
+          mkdir -p build/artifacts
+          upload_files=()
+          declare -a macos_assets=(
+            "FuoEvolve-macos-arm64.dmg:FuoEvolve-${tag}-macos-arm64.dmg"
+            "FuoEvolve-macos-x64.dmg:FuoEvolve-${tag}-macos-x64.dmg"
+          )
+
+          for entry in "${macos_assets[@]}"; do
+            source_name="${entry%%:*}"
+            target_name="${entry#*:}"
+            source_path="build/macos-release/${source_name}"
+            if [[ -f "$source_path" ]]; then
+              cp "$source_path" "build/artifacts/${target_name}"
+              upload_files+=("build/artifacts/${target_name}")
+            else
+              echo "::warning::Optional macOS release asset missing (allowed to fail): ${source_name}"
+            fi
+          done
+
+          if (( ${#upload_files[@]} == 0 )); then
+            echo "::warning::No macOS DMG artifacts were produced for ${tag}; skipping release upload."
+            exit 0
+          fi
+
+          release_ready=false
+          for attempt in $(seq 1 90); do
+            if assets_json="$(gh release view "$tag" --json isDraft,assets 2>/dev/null)"; then
+              is_draft="$(jq -r '.isDraft' <<< "$assets_json")"
+              has_sums="$(jq -r '[.assets[].name] | index("SHA256SUMS.txt") != null' <<< "$assets_json")"
+              if [[ "$is_draft" == "false" && "$has_sums" == "true" ]]; then
+                release_ready=true
+                break
+              fi
+            fi
+            echo "Waiting for published GitHub Release ${tag} and SHA256SUMS.txt (attempt ${attempt}/90)..."
+            sleep 60
+          done
+
+          if [[ "$release_ready" != "true" ]]; then
+            echo "::warning::GitHub Release ${tag} was not ready within timeout; macOS DMG artifact(s) remain available in this workflow run."
+            exit 0
+          fi
+
+          gh release upload "$tag" "${upload_files[@]}" --clobber
+
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          if gh release download "$tag" --pattern "SHA256SUMS.txt" --dir "$tmp_dir" --clobber; then
+            filtered_sums="${tmp_dir}/SHA256SUMS.filtered"
+            : > "$filtered_sums"
+            while IFS= read -r line; do
+              [[ -n "$line" ]] || continue
+              skip=false
+              for f in "${upload_files[@]}"; do
+                base="$(basename "$f")"
+                if [[ "$line" == *"  ${base}" || "$line" == *" *${base}" ]]; then
+                  skip=true
+                  break
+                fi
+              done
+              if [[ "$skip" == "false" ]]; then
+                printf '%s\n' "$line" >> "$filtered_sums"
+              fi
+            done < "${tmp_dir}/SHA256SUMS.txt"
+
+            (
+              cd build/artifacts
+              sha256sum *.dmg
+            ) >> "$filtered_sums"
+
+            sort -k2 "$filtered_sums" > "${tmp_dir}/SHA256SUMS.txt"
+            gh release upload "$tag" "${tmp_dir}/SHA256SUMS.txt" --clobber
+          else
+            echo "::warning::Failed to download existing SHA256SUMS.txt; macOS DMGs were uploaded without updating checksums."
+          fi

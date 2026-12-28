@@ -85,9 +85,10 @@ Release tags such as `1.2.3` are embedded as the desktop package version and dis
 
 ## CI and release
 
-- `.github/workflows/desktop-tests.yml` validates shared desktop/runtime tests and native resource staging on Linux, Windows and macOS.
-- `.github/workflows/desktop-packaging.yml` produces the Windows NSIS installer, both macOS DMGs, and Linux AppImage/DEB/RPM/Arch packages. Linux AppImage and distro packages run in parallel on Ubuntu 24.04; DEB, RPM and Arch share one distro-package Native Image compilation.
+- `.github/workflows/desktop-tests.yml` validates shared desktop/runtime tests and native resource staging on Linux and Windows.
+- `.github/workflows/desktop-packaging.yml` produces the Windows NSIS installer and Linux AppImage/DEB/RPM/Arch packages. Linux AppImage and distro packages run in parallel on Ubuntu 24.04; DEB, RPM and Arch share one distro-package Native Image compilation.
+- `.github/workflows/macos-tests.yml`, `.github/workflows/macos-packaging.yml`, and `.github/workflows/ios-tests.yml` run as independent best-effort (`continue-on-error: true`) workflows so GitHub Actions macOS runner limits or failures do not block PR checks, Canary builds, or other platforms' releases.
 - `master-canary.yml` publishes preview artifacts from `master` after the matching platform test workflow succeeds. iOS remains test-only and does not produce a Canary artifact.
-- `release.yml` publishes the same desktop package matrix alongside Android for release tags and includes SHA-256 checksums.
+- `release.yml` publishes Android, Windows, and Linux release packages for release tags with SHA-256 checksums. `macos-packaging.yml` builds macOS DMGs separately and attaches any produced DMGs to the published release (updating `SHA256SUMS.txt`).
 
 Windows and macOS packages are currently published without production code signing/notarization; signing can be layered onto the same Native Image release pipeline later.

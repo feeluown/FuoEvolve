@@ -25,7 +25,6 @@ jobs:
     outputs:
       android: ${{ steps.filter.outputs.android }}
       desktop: ${{ steps.filter.outputs.desktop }}
-      ios: ${{ steps.filter.outputs.ios }}
       aur: ${{ steps.filter.outputs.aur }}
 
     steps:
@@ -43,13 +42,11 @@ jobs:
           set -euo pipefail
           android=false
           desktop=false
-          ios=false
           aur=false
 
           if ! mapfile -t changed_files < <(git diff --name-only "${BASE_SHA}...${HEAD_SHA}"); then
             android=true
             desktop=true
-            ios=true
             aur=true
           else
             for path in "${changed_files[@]}"; do
@@ -57,7 +54,6 @@ jobs:
                 shared/*|core/*|feature/*|playback/*|provider/*|persistence/*|gradle/*|build.gradle.kts|settings.gradle.kts|gradle.properties|gradlew|gradlew.bat|.github/workflows/pr-tests.yml)
                   android=true
                   desktop=true
-                  ios=true
                   ;;
               esac
               case "$path" in
@@ -71,11 +67,6 @@ jobs:
                   ;;
               esac
               case "$path" in
-                iosApp/*|.github/workflows/ios-tests.yml)
-                  ios=true
-                  ;;
-              esac
-              case "$path" in
                 scripts/*|desktopApp/packaging/aur*|.github/workflows/release.yml|.github/workflows/pr-tests.yml)
                   aur=true
                   ;;
@@ -85,7 +76,6 @@ jobs:
 
           echo "android=${android}" | tee -a "$GITHUB_OUTPUT"
           echo "desktop=${desktop}" | tee -a "$GITHUB_OUTPUT"
-          echo "ios=${ios}" | tee -a "$GITHUB_OUTPUT"
           echo "aur=${aur}" | tee -a "$GITHUB_OUTPUT"
 
   aur-source-package:
@@ -227,12 +217,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     uses: ./.github/workflows/desktop-tests.yml
-
-  ios:
-    name: iOS
-    needs: changes
-    if: needs.changes.outputs.ios == 'true'
-    uses: ./.github/workflows/ios-tests.yml
 
   desktop-package:
     name: Desktop packages

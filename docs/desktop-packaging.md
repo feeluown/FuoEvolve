@@ -79,20 +79,25 @@ Packaging also scans the extracted AppImage and DEB payloads with `readelf`. Any
 
 ## CI
 
-`.github/workflows/desktop-tests.yml` runs shared desktop tests plus `desktopRuntime` and `desktopApp` tests on Linux, Windows and macOS, then compiles the platform JNI bridge and stages desktop native resources. Building the staged resources also builds the headless fingerprint helper, and CI executes the helper's fixed-vector self-test after staging.
+`.github/workflows/desktop-tests.yml` runs shared desktop tests plus `desktopRuntime` and `desktopApp` tests on Linux and Windows, then compiles the platform JNI bridge and stages desktop native resources. Building the staged resources also builds the headless fingerprint helper, and CI executes the helper's fixed-vector self-test after staging.
 
 Pull requests use runtime-level validation and do not build the full NSIS/DMG/AppImage/DEB/RPM/Pacman matrix.
 
-`.github/workflows/desktop-packaging.yml` is the single reusable desktop packaging workflow. It builds:
+`.github/workflows/desktop-packaging.yml` is the reusable desktop packaging workflow for required platforms. It builds:
 
 1. Windows x64 NSIS installer.
-2. macOS arm64 and x64 DMGs.
-3. Linux x64 AppImage in a portable-runtime branch.
-4. Linux x64 DEB, RPM and Arch/Pacman packages together in a system-dependency branch.
+2. Linux x64 AppImage in a portable-runtime branch.
+3. Linux x64 DEB, RPM and Arch/Pacman packages together in a system-dependency branch.
 
 The two Linux branches execute in parallel. This restores the separation used by the earlier desktop packaging pipeline while keeping the current Nucleus Native Image implementation.
 
-`master-canary.yml` invokes that workflow for preview builds after desktop tests complete. Android Canary packaging starts independently after Android tests; iOS remains test-only and no Canary application artifact is produced. `release.yml` invokes the same desktop workflow for release tags and publishes all seven desktop assets alongside the Android APK. The release job renames assets with the release tag and publishes `SHA256SUMS.txt`.
+macOS and iOS run in standalone best-effort workflows with `continue-on-error: true` so GitHub Actions macOS runner capacity limits or failures never block Android, Windows, or Linux validation or release publication:
+
+- `.github/workflows/macos-tests.yml`: macOS arm64 Nucleus runtime tests.
+- `.github/workflows/macos-packaging.yml`: macOS arm64 and x64 DMGs on release tags (or manual dispatch), attaching any produced DMGs to the published GitHub Release and updating `SHA256SUMS.txt`.
+- `.github/workflows/ios-tests.yml`: iOS and shared KMP tests plus simulator app compile check.
+
+`master-canary.yml` invokes `desktop-packaging.yml` for preview builds after Linux/Windows desktop tests complete. Android Canary packaging starts independently after Android tests; iOS remains test-only and no Canary application artifact is produced. `release.yml` invokes `desktop-packaging.yml` for release tags and publishes Android, Windows, and Linux assets together with `SHA256SUMS.txt`.
 
 Stable release tags also update the `fuoevolve` AUR source package after desktop release packaging completes, and the separate `fuoevolve-bin` publisher runs after the GitHub Release successfully publishes the Arch binary. The source variant compiles the application and native helpers from the release tag's source archive; the binary variant downloads the corresponding release Arch package and repackages its installed files after checksum verification. Each AUR repository contains only `PKGBUILD` and `.SRCINFO`, never an uploaded binary archive. Publishing requires `AUR_SSH_PRIVATE_KEY` and an AUR account authorized to maintain both package names. See [AUR publishing](aur-publishing.md) for the full release procedure.
 

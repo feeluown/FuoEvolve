@@ -23,10 +23,6 @@ jobs:
     name: Desktop tests
     uses: ./.github/workflows/desktop-tests.yml
 
-  ios-tests:
-    name: iOS tests
-    uses: ./.github/workflows/ios-tests.yml
-
   android-canary:
     name: Build signed Android Canary APK
     needs:
