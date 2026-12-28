@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "channel": "canary",
+  "versionCode": 571,
+  "versionName": "1.7.4-1-gc741c83",
+  "publishedAt": "2026-12-28T08:03:27Z",
+  "apk": {
+    "url": "https://raw.githubusercontent.com/feeluown/FuoEvolve/canary-dist/fuo-evolve-canary.apk",
+    "sha256": "5eff51311aaa4818ca5538d72375d0fbe472203e54ab90c4043c9d3d85fa1663",
+    "size": 9979892
+  },
+  "commitSha": "c741c83dde58b21b42c8269cf7f5f06dc572b56c",
+  "workflowRunId": 52252173437,
+  "releaseNotesUrl": "https://github.com/feeluown/FuoEvolve/commit/c741c83dde58b21b42c8269cf7f5f06dc572b56c"
+}
