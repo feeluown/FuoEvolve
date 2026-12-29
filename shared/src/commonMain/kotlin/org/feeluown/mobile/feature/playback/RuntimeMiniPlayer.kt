@@ -81,7 +81,7 @@ internal fun RuntimeMiniPlayer(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = controlFadeSpec,
+        animationSpec = FuoMotion.fastEffectsSpec(),
         label = "mini player subtitle color",
     )
 
