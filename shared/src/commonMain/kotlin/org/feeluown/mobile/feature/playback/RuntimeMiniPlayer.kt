@@ -1,17 +1,22 @@
 package org.feeluown.mobile
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +29,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -69,6 +73,17 @@ internal fun RuntimeMiniPlayer(
     val isWideLayout = LocalAppLayoutInfo.current.useWideLayout
     val openPlayerInteractionSource = remember { MutableInteractionSource() }
     val contentSizeSpec = FuoMotion.defaultSpatialSpec<IntSize>()
+    val controlFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val containerShape = if (isWideLayout) FuoVisualTokens.group else FuoVisualTokens.floating
+    val subtitleColor by animateColorAsState(
+        targetValue = if (isLoadingAudio) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = controlFadeSpec,
+        label = "mini player subtitle color",
+    )
 
     Box(
         modifier = Modifier
@@ -82,6 +97,7 @@ internal fun RuntimeMiniPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = contentSizeSpec)
+                .clip(containerShape)
                 .fuoInteractive()
                 .fuoPressFeedback(
                     interactionSource = openPlayerInteractionSource,
@@ -89,11 +105,11 @@ internal fun RuntimeMiniPlayer(
                 )
                 .clickable(
                     interactionSource = openPlayerInteractionSource,
-                    indication = null,
+                    indication = LocalIndication.current,
                     role = Role.Button,
                     onClick = onOpenFullPlayer,
                 ),
-            shape = if (isWideLayout) FuoVisualTokens.group else FuoVisualTokens.floating,
+            shape = containerShape,
             color = FuoSurfaceColors.floating(MaterialTheme.colorScheme),
             contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = FuoElevation.floating,
@@ -114,7 +130,6 @@ internal fun RuntimeMiniPlayer(
                                 track = track,
                                 transitionDirection = transitionDirection,
                                 isLoading = isLoadingAudio,
-                                cornerRadius = 12.dp,
                                 modifier = Modifier.size(if (isWideLayout) 48.dp else 56.dp),
                             )
                         }
@@ -139,11 +154,7 @@ internal fun RuntimeMiniPlayer(
                                     state.currentTrack?.let(::runtimeArtistAlbumLabel) ?: "选择一首音乐开始播放"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (isLoadingAudio) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
+                                color = subtitleColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -153,7 +164,11 @@ internal fun RuntimeMiniPlayer(
                             horizontalArrangement = Arrangement.spacedBy(FuoSpacing.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (showPrevious) {
+                            AnimatedVisibility(
+                                visible = showPrevious,
+                                enter = fadeIn(controlFadeSpec) + expandHorizontally(contentSizeSpec),
+                                exit = fadeOut(controlFadeSpec) + shrinkHorizontally(contentSizeSpec),
+                            ) {
                                 RoundControlButton(
                                     imageVector = Icons.Filled.SkipPrevious,
                                     contentDescription = "上一首",
@@ -205,23 +220,41 @@ private fun RuntimeMiniPlayerProgress(
     waveformAnimationDisabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (isLoadingAudio) {
-        LinearProgressIndicator(modifier = modifier.height(4.dp))
-        return
+    val progressFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val duration = state.durationMs.takeIf { it > 0 }
+    val showDeterminate = !isLoadingAudio && duration != null
+    if (!isLoadingAudio && duration == null) return
+    val targetProgress = if (duration != null) {
+        state.positionMs.coerceIn(0, duration).toFloat() / duration
+    } else {
+        0f
     }
-    val duration = state.durationMs.takeIf { it > 0 } ?: return
-    val targetProgress = state.positionMs.coerceIn(0, duration).toFloat() / duration
     val progress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = FuoMotion.fastEffectsSpec(),
+        animationSpec = progressFadeSpec,
         label = "mini player progress",
     )
-    PlaybackProgressIndicator(
-        progress = { progress },
-        isPlaying = state.status == PlaybackSessionStatus.Playing,
-        waveformAnimationDisabled = waveformAnimationDisabled,
+    AnimatedContent(
+        targetState = showDeterminate,
+        transitionSpec = {
+            fadeIn(animationSpec = progressFadeSpec) togetherWith fadeOut(animationSpec = progressFadeSpec)
+        },
         modifier = modifier.height(5.dp),
-    )
+        label = "mini player progress mode",
+    ) { determinate ->
+        if (determinate) {
+            PlaybackProgressIndicator(
+                progress = { progress },
+                isPlaying = state.status == PlaybackSessionStatus.Playing,
+                waveformAnimationDisabled = waveformAnimationDisabled,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(4.dp))
+            }
+        }
+    }
 }
 
 @Composable
@@ -267,7 +300,6 @@ private fun RuntimeMiniPlayerCover(
     track: TrackRef,
     transitionDirection: TrackChangeDirection,
     isLoading: Boolean,
-    cornerRadius: Dp,
     modifier: Modifier,
 ) {
     val targetCoverImage = rememberPlatformCoverImage(track.coverUrl, maxSizePx = 128)
@@ -297,7 +329,7 @@ private fun RuntimeMiniPlayerCover(
             PlatformCoverArt(
                 title = animatedTrack.title,
                 imageUrl = animatedTrack.coverUrl,
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(cornerRadius)),
+                modifier = Modifier.fillMaxSize().clip(FuoVisualTokens.artwork),
                 placeholder = CoverPlaceholder.Song,
             )
         }

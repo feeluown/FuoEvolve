@@ -1,13 +1,19 @@
 package org.feeluown.mobile
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,12 +81,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
@@ -376,6 +386,8 @@ private fun RuntimePlayerVolumeControl(
     val currentVolume = normalizePlaybackVolume(state.volume)
     val displayedVolume = (draggingVolume?.toDouble() ?: currentVolume).toFloat().coerceIn(0f, 1f)
     val percent = (displayedVolume * 100f).roundToInt().coerceIn(0, 100)
+    val fadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val spatialSpec = FuoMotion.defaultSpatialSpec<IntSize>()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(FuoSpacing.sm),
@@ -387,31 +399,42 @@ private fun RuntimePlayerVolumeControl(
                 contentDescription = "音量 $percent%",
             )
         }
-        if (expanded) {
-            val sliderState = rememberSliderState(
-                value = displayedVolume,
-                trackRange = 0f..1f,
-            )
-            sliderState.value = displayedVolume
-            Slider(
-                state = sliderState,
-                onValueChange = { value ->
-                    val normalized = normalizePlaybackVolume(value.toDouble())
-                    sliderState.value = normalized.toFloat()
-                    draggingVolume = normalized.toFloat()
-                    playbackSession.setVolume(normalized)
-                },
-                onValueChangeFinished = { draggingVolume = null },
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { contentDescription = "应用内音量" },
-            )
-            Text(
-                text = "$percent%",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(40.dp),
-            )
+        AnimatedVisibility(
+            visible = expanded,
+            modifier = Modifier.weight(1f),
+            enter = fadeIn(fadeSpec) + expandHorizontally(spatialSpec),
+            exit = fadeOut(fadeSpec) + shrinkHorizontally(spatialSpec),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(FuoSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val sliderState = rememberSliderState(
+                    value = displayedVolume,
+                    trackRange = 0f..1f,
+                )
+                sliderState.value = displayedVolume
+                Slider(
+                    state = sliderState,
+                    onValueChange = { value ->
+                        val normalized = normalizePlaybackVolume(value.toDouble())
+                        sliderState.value = normalized.toFloat()
+                        draggingVolume = normalized.toFloat()
+                        playbackSession.setVolume(normalized)
+                    },
+                    onValueChangeFinished = { draggingVolume = null },
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "应用内音量" },
+                )
+                Text(
+                    text = "$percent%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(40.dp),
+                )
+            }
         }
     }
 }
@@ -434,7 +457,7 @@ private fun RuntimePlayerCoverPage(
                 track = track ?: emptyDisplayTrack(),
                 transitionDirection = queue.trackChangeDirection,
                 isLoading = isLoading,
-                cornerRadius = 22.dp,
+                cornerRadius = 24.dp,
                 modifier = Modifier.size(coverSize),
             )
         }
@@ -606,6 +629,7 @@ private fun RuntimeQueueBottomSheet(state: PlaybackState) {
         if (navigation.isQueueOpen) {
             ModalBottomSheet(
                 onDismissRequest = navigation::toggleQueue,
+                shape = FuoVisualTokens.overlay,
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
             ) {
                 RuntimeQueueContent(state, sidePanel = false, embedded = true)
@@ -613,15 +637,18 @@ private fun RuntimeQueueBottomSheet(state: PlaybackState) {
         }
         return
     }
+    val scrimFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val panelFadeInSpec = FuoMotion.defaultEffectsSpec<Float>()
+    val panelSlideSpec = FuoMotion.defaultSpatialSpec<IntOffset>()
     Box(
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = if (isWideLayout) Alignment.CenterEnd else Alignment.BottomCenter,
+        contentAlignment = Alignment.CenterEnd,
     ) {
         AnimatedVisibility(
             visible = navigation.isQueueOpen,
             modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(140)),
+            enter = fadeIn(scrimFadeSpec),
+            exit = fadeOut(scrimFadeSpec),
         ) {
             Box(
                 modifier = Modifier
@@ -632,19 +659,11 @@ private fun RuntimeQueueBottomSheet(state: PlaybackState) {
         }
         AnimatedVisibility(
             visible = navigation.isQueueOpen,
-            modifier = Modifier.align(if (isWideLayout) Alignment.CenterEnd else Alignment.BottomCenter),
-            enter = if (isWideLayout) {
-                slideInHorizontally(animationSpec = tween(FuoMotion.overlayEnterMillis)) { it } +
-                    fadeIn(tween(FuoMotion.overlayFadeMillis))
-            } else {
-                error("Wide layout required for side-panel queue")
-            },
-            exit = if (isWideLayout) {
-                slideOutHorizontally(animationSpec = tween(FuoMotion.overlayExitMillis)) { it } +
-                    fadeOut(tween(FuoMotion.overlayFadeMillis))
-            } else {
-                error("Wide layout required for side-panel queue")
-            },
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally(animationSpec = panelSlideSpec) { it } +
+                fadeIn(panelFadeInSpec),
+            exit = slideOutHorizontally(animationSpec = panelSlideSpec) { it } +
+                fadeOut(scrimFadeSpec),
         ) {
             RuntimeQueueContent(state, sidePanel = true)
         }
@@ -676,8 +695,8 @@ private fun RuntimeQueueContent(
                 .then(if (embedded) Modifier else Modifier.navigationBarsPadding())
         },
         color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 8.dp,
-        shape = MaterialTheme.shapes.large,
+        tonalElevation = if (embedded) FuoElevation.content else FuoElevation.overlay,
+        shape = if (embedded) FuoVisualTokens.group else FuoVisualTokens.overlay,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -763,8 +782,14 @@ private fun RuntimeQueueList(
     val currentPartIndex = presentation.currentPartIndex
     val currentCount = if (state.queueIndex == 0 && queue.isNotEmpty()) 1 else 0
     val upNextCount = queuePort.displayUpNextCount
+    val itemFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val itemSpatialSpec = FuoMotion.defaultSpatialSpec<IntSize>()
+    val itemColorSpec = FuoMotion.fastEffectsSpec<Color>()
     LazyColumn(modifier = modifier) {
-        itemsIndexed(queue) { index, track ->
+        itemsIndexed(
+            items = queue,
+            key = { index, track -> "${track.id}:$index" },
+        ) { index, track ->
             if (index == 0 && currentCount == 1) {
                 Text(
                     text = "当前播放",
@@ -791,54 +816,82 @@ private fun RuntimeQueueList(
             }
             val isCurrent = index == state.queueIndex
             val isUnavailable = track.isUnavailable
-            val titleColor = when {
-                isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
-                isCurrent -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.onSurface
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fuoInteractive()
-                    .clickable(
-                        enabled = !isUnavailable,
-                        role = Role.Button,
-                    ) { queuePort.playQueueIndex(index) }
-                    .padding(vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val interactionSource = remember { MutableInteractionSource() }
+            val titleColor by animateColorAsState(
+                targetValue = when {
+                    isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
+                    isCurrent -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                animationSpec = itemColorSpec,
+                label = "queue item title color",
+            )
+            val rowContainerColor by animateColorAsState(
+                targetValue = if (isCurrent) {
+                    FuoSurfaceColors.floating(MaterialTheme.colorScheme)
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = itemColorSpec,
+                label = "queue item container color",
+            )
+            Surface(
+                color = rowContainerColor,
+                shape = FuoVisualTokens.content,
+                tonalElevation = FuoElevation.content,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${index + 1}. ${track.title.ifBlank { "未知歌曲" }}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = titleColor,
-                        fontWeight = if (isCurrent && !isUnavailable) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = listOf(track.artists, track.album).filter { it.isNotBlank() }.joinToString(" · ")
-                            .ifBlank { "未知歌手" },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = sourceLabel(track, null),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = { queuePort.removeFromQueue(track) }) {
-                    Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "从队列移除")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(FuoVisualTokens.content)
+                        .fuoInteractive()
+                        .fuoPressFeedback(interactionSource = interactionSource, enabled = !isUnavailable)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = LocalIndication.current,
+                            enabled = !isUnavailable,
+                            role = Role.Button,
+                        ) { queuePort.playQueueIndex(index) }
+                        .padding(horizontal = FuoSpacing.sm, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(FuoSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${index + 1}. ${track.title.ifBlank { "未知歌曲" }}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = titleColor,
+                            fontWeight = if (isCurrent && !isUnavailable) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = listOf(track.artists, track.album).filter { it.isNotBlank() }.joinToString(" · ")
+                                .ifBlank { "未知歌手" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = sourceLabel(track, null),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = { queuePort.removeFromQueue(track) }) {
+                        Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "从队列移除")
+                    }
                 }
             }
-            if (isCurrent && playbackParts.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = isCurrent && playbackParts.isNotEmpty(),
+                enter = fadeIn(itemFadeSpec) + expandVertically(itemSpatialSpec),
+                exit = fadeOut(itemFadeSpec) + shrinkVertically(itemSpatialSpec),
+            ) {
                 PlaybackPartList(
                     parts = playbackParts,
                     currentPartIndex = currentPartIndex,
@@ -864,19 +917,37 @@ private fun RuntimeSongFavoriteAction(track: MusicTrack?) {
     val enabled = canToggle && !busy && (!state.isLoaded || state.canFavorite || state.canUnfavorite)
     val contentDescription = if (isFavorite) "取消喜欢" else "喜欢"
     val onClick = { track?.let(providerActions::toggleSongFavorite); Unit }
-    val colors = if (isFavorite) {
-        IconButtonDefaults.filledIconButtonColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        )
-    } else {
-        IconButtonDefaults.filledTonalIconButtonColors()
-    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val colorSpec = FuoMotion.fastEffectsSpec<Color>()
+    val containerColor by animateColorAsState(
+        targetValue = if (isFavorite) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            FuoSurfaceColors.selected(MaterialTheme.colorScheme)
+        },
+        animationSpec = colorSpec,
+        label = "favorite button container color",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isFavorite) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        },
+        animationSpec = colorSpec,
+        label = "favorite button content color",
+    )
     FilledIconButton(
         onClick = onClick,
         enabled = enabled,
-        colors = colors,
-        modifier = Modifier.size(48.dp),
+        interactionSource = interactionSource,
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+        ),
+        modifier = Modifier
+            .size(FuoMinimumTouchTarget)
+            .fuoPressFeedback(interactionSource = interactionSource, enabled = enabled),
     ) {
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -907,6 +978,7 @@ private fun RuntimeSleepTimerBottomSheet(onDismiss: () -> Unit) {
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        shape = FuoVisualTokens.overlay,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(

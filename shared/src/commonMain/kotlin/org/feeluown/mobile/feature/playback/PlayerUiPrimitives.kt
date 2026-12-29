@@ -2,6 +2,7 @@ package org.feeluown.mobile
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,7 +12,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,10 +33,10 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
@@ -52,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -262,16 +266,42 @@ fun RoundControlButton(
     selected: Boolean = false,
     enabled: Boolean = true,
 ) {
-    val buttonSize = if (size < 48.dp) 48.dp else size
-    val buttonModifier = Modifier.size(buttonSize)
-    if (prominent || selected) {
-        FilledIconButton(onClick = onClick, enabled = enabled, modifier = buttonModifier) {
-            Icon(imageVector, contentDescription = contentDescription, modifier = Modifier.size(iconSize))
-        }
-    } else {
-        FilledTonalIconButton(onClick = onClick, enabled = enabled, modifier = buttonModifier) {
-            Icon(imageVector, contentDescription = contentDescription, modifier = Modifier.size(iconSize))
-        }
+    val buttonSize = if (size < FuoMinimumTouchTarget) FuoMinimumTouchTarget else size
+    val interactionSource = remember { MutableInteractionSource() }
+    val effectsSpec = FuoMotion.fastEffectsSpec<androidx.compose.ui.graphics.Color>()
+    val containerColor by animateColorAsState(
+        targetValue = if (prominent || selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            FuoSurfaceColors.selected(MaterialTheme.colorScheme)
+        },
+        animationSpec = effectsSpec,
+        label = "round control button container color",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (prominent || selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        },
+        animationSpec = effectsSpec,
+        label = "round control button content color",
+    )
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        ),
+        modifier = Modifier
+            .size(buttonSize)
+            .fuoPressFeedback(interactionSource = interactionSource, enabled = enabled),
+    ) {
+        Icon(imageVector, contentDescription = contentDescription, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -285,43 +315,71 @@ fun PlayPauseButton(
     iconSize: androidx.compose.ui.unit.Dp = 28.dp,
     prominent: Boolean = false,
 ) {
-    val buttonSize = if (size < 48.dp) 48.dp else size
+    val buttonSize = if (size < FuoMinimumTouchTarget) FuoMinimumTouchTarget else size
     val shape = if (prominent) FuoVisualTokens.floating else MaterialTheme.shapes.extraLarge
-    if (isLoading) {
-        Surface(
-            modifier = Modifier.size(buttonSize),
-            color = if (prominent) MaterialTheme.colorScheme.primary else FuoSurfaceColors.interactive(MaterialTheme.colorScheme),
-            contentColor = if (prominent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-            tonalElevation = FuoElevation.content,
-            shape = shape,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(iconSize),
-                    strokeWidth = 2.dp,
-                    color = if (prominent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                )
+    val interactionSource = remember { MutableInteractionSource() }
+    val effectsSpec = FuoMotion.fastEffectsSpec<androidx.compose.ui.graphics.Color>()
+    val iconFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val containerColor by animateColorAsState(
+        targetValue = if (prominent) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            FuoSurfaceColors.interactive(MaterialTheme.colorScheme)
+        },
+        animationSpec = effectsSpec,
+        label = "play pause button container color",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (prominent) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        animationSpec = effectsSpec,
+        label = "play pause button content color",
+    )
+    Surface(
+        modifier = Modifier
+            .size(buttonSize)
+            .clip(shape)
+            .fuoPressFeedback(
+                interactionSource = interactionSource,
+                enabled = !isLoading,
+                pressedScale = FuoMotion.prominentPressedScale,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (isLoading) null else LocalIndication.current,
+                enabled = !isLoading,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        color = containerColor,
+        contentColor = contentColor,
+        tonalElevation = FuoElevation.content,
+        shape = shape,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            AnimatedContent(
+                targetState = isLoading,
+                transitionSpec = {
+                    fadeIn(animationSpec = iconFadeSpec) togetherWith fadeOut(animationSpec = iconFadeSpec)
+                },
+                label = "play pause loading transition",
+            ) { loading ->
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(iconSize)
+                            .semantics { contentDescription = "正在加载" },
+                        strokeWidth = 2.dp,
+                        color = contentColor,
+                    )
+                } else {
+                    PlayPauseMorphIcon(isPlaying = isPlaying, modifier = Modifier.size(iconSize))
+                }
             }
         }
-        return
-    }
-    val content: @Composable () -> Unit = {
-        PlayPauseMorphIcon(isPlaying = isPlaying, modifier = Modifier.size(iconSize))
-    }
-    if (prominent) {
-        FilledIconButton(
-            onClick = onClick,
-            modifier = Modifier.size(buttonSize),
-            shape = shape,
-            content = content,
-        )
-    } else {
-        FilledTonalIconButton(
-            onClick = onClick,
-            modifier = Modifier.size(buttonSize),
-            shape = shape,
-            content = content,
-        )
     }
 }
 
@@ -475,21 +533,39 @@ fun PlaybackPartList(
         )
         parts.forEachIndexed { index, part ->
             val selected = index == currentPartIndex
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fuoInteractive()
-                    .clickable(role = Role.Button) { onPartClick(index) },
-                color = if (selected) {
+            val interactionSource = remember { MutableInteractionSource() }
+            val colorSpec = FuoMotion.fastEffectsSpec<androidx.compose.ui.graphics.Color>()
+            val containerColor by animateColorAsState(
+                targetValue = if (selected) {
                     FuoSurfaceColors.selected(MaterialTheme.colorScheme)
                 } else {
                     FuoSurfaceColors.section(MaterialTheme.colorScheme)
                 },
-                contentColor = if (selected) {
+                animationSpec = colorSpec,
+                label = "playback part container color",
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (selected) {
                     MaterialTheme.colorScheme.onSecondaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
+                animationSpec = colorSpec,
+                label = "playback part content color",
+            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(FuoVisualTokens.content)
+                    .fuoInteractive()
+                    .fuoPressFeedback(interactionSource = interactionSource)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                        role = Role.Button,
+                    ) { onPartClick(index) },
+                color = containerColor,
+                contentColor = contentColor,
                 shape = FuoVisualTokens.content,
             ) {
                 Row(
