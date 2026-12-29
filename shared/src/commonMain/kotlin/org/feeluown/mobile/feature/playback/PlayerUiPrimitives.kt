@@ -324,7 +324,7 @@ fun PlayPauseButton(
         targetValue = if (prominent) {
             MaterialTheme.colorScheme.primary
         } else {
-            FuoSurfaceColors.interactive(MaterialTheme.colorScheme)
+            MaterialTheme.colorScheme.secondaryContainer
         },
         animationSpec = effectsSpec,
         label = "play pause button container color",
@@ -333,7 +333,7 @@ fun PlayPauseButton(
         targetValue = if (prominent) {
             MaterialTheme.colorScheme.onPrimary
         } else {
-            MaterialTheme.colorScheme.primary
+            MaterialTheme.colorScheme.onSecondaryContainer
         },
         animationSpec = effectsSpec,
         label = "play pause button content color",

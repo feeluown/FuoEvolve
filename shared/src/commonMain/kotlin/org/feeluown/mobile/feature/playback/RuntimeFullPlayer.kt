@@ -836,6 +836,17 @@ private fun RuntimeQueueList(
                 label = "queue item container color",
             )
             Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(FuoVisualTokens.content)
+                    .fuoInteractive()
+                    .fuoPressFeedback(interactionSource = interactionSource, enabled = !isUnavailable)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = LocalIndication.current,
+                        enabled = !isUnavailable,
+                        role = Role.Button,
+                    ) { queuePort.playQueueIndex(index) },
                 color = rowContainerColor,
                 shape = FuoVisualTokens.content,
                 tonalElevation = FuoElevation.content,
@@ -843,15 +854,6 @@ private fun RuntimeQueueList(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(FuoVisualTokens.content)
-                        .fuoInteractive()
-                        .fuoPressFeedback(interactionSource = interactionSource, enabled = !isUnavailable)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = LocalIndication.current,
-                            enabled = !isUnavailable,
-                            role = Role.Button,
-                        ) { queuePort.playQueueIndex(index) }
                         .padding(horizontal = FuoSpacing.sm, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(FuoSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,

@@ -68,6 +68,8 @@ fun interface SearchLocalRepository<Track> {
 /** Operations Search needs to inspect provider results without knowing application domain models. */
 interface SearchResultOperations<Track, ProviderResults> {
     fun empty(errorMessage: String? = null): ProviderResults
+    fun withErrorMessage(results: ProviderResults, errorMessage: String?): ProviderResults =
+        empty(errorMessage = errorMessage)
     fun tracks(results: ProviderResults): List<Track>
     fun merge(results: List<ProviderResults>): ProviderResults
     fun totalCount(results: ProviderResults): Int
@@ -206,6 +208,20 @@ private class SearchController<Track, ProviderResults>(
     }
 
     private fun onQueryChange(value: String) {
+        val current = state.uiState.value
+        if (current.isLoading && value != current.query) {
+            searchGeneration += 1L
+            searchJob?.cancel()
+            searchJob = null
+            state.update {
+                it.copy(
+                    query = value,
+                    isLoading = false,
+                    message = null,
+                )
+            }
+            return
+        }
         state.update { it.copy(query = value) }
     }
 
@@ -282,8 +298,6 @@ private class SearchController<Track, ProviderResults>(
         if (keyword.isEmpty()) {
             state.update {
                 it.copy(
-                    searchResults = emptyList(),
-                    providerSearchResults = resultOperations.empty(),
                     isLoading = false,
                     message = "请输入关键词",
                 )
@@ -291,27 +305,21 @@ private class SearchController<Track, ProviderResults>(
             return
         }
 
+        val requestScope = state.uiState.value.searchScope
+        val requestProviderId = state.uiState.value.selectedSearchProviderId
         searchJob = scope.launch {
             if (generation != searchGeneration) return@launch
             state.update { it.copy(isLoading = true, message = "正在搜索：$keyword") }
             try {
-                val results = withTimeout(25_000) {
-                    when (state.uiState.value.searchScope) {
+                val (results, providerResults) = withTimeout(25_000) {
+                    when (requestScope) {
                         SearchScope.Local -> {
-                            val local = localRepository.search(keyword)
-                            if (generation == searchGeneration) {
-                                state.update { it.copy(providerSearchResults = resultOperations.empty()) }
-                            }
-                            local
+                            localRepository.search(keyword) to resultOperations.empty()
                         }
 
                         SearchScope.Provider -> {
-                            val current = state.uiState.value
-                            val provider = providerRepository.searchAll(keyword, current.selectedSearchProviderId)
-                            if (generation == searchGeneration) {
-                                state.update { it.copy(providerSearchResults = provider) }
-                            }
-                            resultOperations.tracks(provider)
+                            val provider = providerRepository.searchAll(keyword, requestProviderId)
+                            resultOperations.tracks(provider) to provider
                         }
 
                         SearchScope.All -> coroutineScope {
@@ -321,44 +329,46 @@ private class SearchController<Track, ProviderResults>(
                             }
                             val local = localDeferred.await()
                             val provider = resultOperations.merge(providerDeferreds.awaitAll())
-                            if (generation == searchGeneration) {
-                                state.update { it.copy(providerSearchResults = provider) }
-                            }
-                            mergeResults(local, resultOperations.tracks(provider))
+                            mergeResults(local, resultOperations.tracks(provider)) to provider
                         }
                     }
                 }
                 if (generation == searchGeneration) {
                     state.update { current ->
-                        val total = when (current.searchScope) {
+                        val providerTracks = resultOperations.tracks(providerResults)
+                        val total = when (requestScope) {
                             SearchScope.Local -> results.size
-                            SearchScope.Provider,
-                            SearchScope.All -> resultOperations.totalCount(current.providerSearchResults) +
-                                if (current.searchScope == SearchScope.All) {
-                                    localOnlyCount(results, resultOperations.tracks(current.providerSearchResults))
-                                } else {
-                                    0
-                                }
+                            SearchScope.Provider -> resultOperations.totalCount(providerResults)
+                            SearchScope.All -> resultOperations.totalCount(providerResults) +
+                                localOnlyCount(results, providerTracks)
                         }
-                        val providerError = resultOperations.errorMessage(current.providerSearchResults)
-                        current.copy(
-                            searchResults = results,
-                            message = when {
-                                total == 0 && providerError != null -> providerError
-                                total == 0 -> "没有搜索结果"
-                                else -> "搜索到 $total 项"
-                            }
-                        )
+                        val providerError = resultOperations.errorMessage(providerResults)
+                        if (total == 0 && providerError != null) {
+                            current.copy(
+                                providerSearchResults = resultOperations.withErrorMessage(
+                                    current.providerSearchResults,
+                                    providerError,
+                                ),
+                                message = providerError,
+                            )
+                        } else {
+                            current.copy(
+                                searchResults = results,
+                                providerSearchResults = providerResults,
+                                message = if (total == 0) "没有搜索结果" else "搜索到 $total 项",
+                            )
+                        }
                     }
                 }
             } catch (timeout: TimeoutCancellationException) {
                 if (generation == searchGeneration) {
-                    val current = state.uiState.value
-                    val failure = failureMessage(timeout, current.selectedSearchProviderId)
-                    state.update {
-                        it.copy(
-                            searchResults = emptyList(),
-                            providerSearchResults = resultOperations.empty(errorMessage = failure),
+                    val failure = failureMessage(timeout, requestProviderId)
+                    state.update { current ->
+                        current.copy(
+                            providerSearchResults = resultOperations.withErrorMessage(
+                                current.providerSearchResults,
+                                failure,
+                            ),
                             message = failure,
                         )
                     }
@@ -367,12 +377,13 @@ private class SearchController<Track, ProviderResults>(
                 throw cancellation
             } catch (exception: Exception) {
                 if (generation == searchGeneration) {
-                    val current = state.uiState.value
-                    val failure = failureMessage(exception, current.selectedSearchProviderId)
-                    state.update {
-                        it.copy(
-                            searchResults = emptyList(),
-                            providerSearchResults = resultOperations.empty(errorMessage = failure),
+                    val failure = failureMessage(exception, requestProviderId)
+                    state.update { current ->
+                        current.copy(
+                            providerSearchResults = resultOperations.withErrorMessage(
+                                current.providerSearchResults,
+                                failure,
+                            ),
                             message = failure,
                         )
                     }
