@@ -1,7 +1,12 @@
 package org.feeluown.mobile
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -45,6 +51,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 /** Common spacing is shared by screen gutters, groups and component padding. */
@@ -332,13 +339,18 @@ internal fun FuoIconButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fuoInteractive().semantics {
-            this.contentDescription = contentDescription
-            role = Role.Button
-        },
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fuoInteractive()
+            .fuoPressFeedback(interactionSource = interactionSource, enabled = enabled)
+            .semantics {
+                this.contentDescription = contentDescription
+                role = Role.Button
+            },
         content = content,
     )
 }
@@ -352,8 +364,36 @@ internal fun FuoSearchField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     placeholder: String = "歌曲、歌手或专辑",
+    onClear: (() -> Unit)? = null,
+    clearContentDescription: String = "清空搜索",
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
+    val clearFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val clearSpatialSpec = FuoMotion.fastSpatialSpec<IntSize>()
+    val resolvedTrailing: (@Composable () -> Unit)? = if (onClear != null || trailingContent != null) {
+        {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onClear != null) {
+                    AnimatedVisibility(
+                        visible = query.isNotEmpty(),
+                        enter = fadeIn(clearFadeSpec) + expandHorizontally(clearSpatialSpec),
+                        exit = fadeOut(clearFadeSpec) + shrinkHorizontally(clearSpatialSpec),
+                    ) {
+                        FuoIconButton(
+                            contentDescription = clearContentDescription,
+                            enabled = enabled,
+                            onClick = onClear,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null)
+                        }
+                    }
+                }
+                trailingContent?.invoke()
+            }
+        }
+    } else {
+        null
+    }
     SearchBar(
         inputField = {
             SearchBarDefaults.InputField(
@@ -365,7 +405,7 @@ internal fun FuoSearchField(
                 enabled = enabled,
                 placeholder = { Text(placeholder) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = trailingContent,
+                trailingIcon = resolvedTrailing,
             )
         },
         expanded = false,

@@ -1,8 +1,15 @@
 package org.feeluown.mobile
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,7 +34,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Scaffold
@@ -40,12 +47,40 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 private const val MAX_SEARCH_HISTORY_ITEMS = 20
+internal const val MAX_SEARCH_SUGGESTIONS = 6
 private const val COMPREHENSIVE_SECTION_LIMIT = 6
+
+internal fun filterSearchHistorySuggestions(
+    query: String,
+    history: List<String>,
+    limit: Int = MAX_SEARCH_SUGGESTIONS,
+): List<String> {
+    val normalized = query.trim().lowercase()
+    if (normalized.isEmpty() || limit <= 0) return emptyList()
+    val seen = linkedSetOf<String>()
+    val prefixMatches = mutableListOf<String>()
+    val containsMatches = mutableListOf<String>()
+    for (item in history) {
+        val candidate = item.trim()
+        if (candidate.isEmpty()) continue
+        val key = candidate.lowercase()
+        if (key == normalized) continue
+        if (!seen.add(key)) continue
+        if (key.startsWith(normalized)) {
+            prefixMatches += candidate
+        } else if (key.contains(normalized)) {
+            containsMatches += candidate
+        }
+    }
+    return (prefixMatches + containsMatches).take(limit)
+}
 
 /**
  * Search feature UI contract.
@@ -112,6 +147,17 @@ internal fun SearchFeatureScreen(
         actions.dispatch(SearchAction.Submit)
     }
 
+    fun clearQuery() {
+        actions.dispatch(SearchAction.QueryChanged(""))
+    }
+
+    val historySuggestions = remember(uiState.query, searchHistory) {
+        filterSearchHistorySuggestions(uiState.query, searchHistory)
+    }
+    val showSuggestions = historySuggestions.isNotEmpty()
+    val sectionFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val sectionSpatialSpec = FuoMotion.defaultSpatialSpec<IntSize>()
+
     if (LocalAppLayoutInfo.current.useWideLayout) {
         Scaffold { paddingValues ->
             Row(
@@ -139,12 +185,11 @@ internal fun SearchFeatureScreen(
                             query = uiState.query,
                             onQueryChange = { actions.dispatch(SearchAction.QueryChanged(it)) },
                             onSearch = { performSearch() },
-                            enabled = !uiState.isLoading,
+                            onClear = { clearQuery() },
                             placeholder = "歌曲、歌手或专辑",
                             trailingContent = {
                                 FuoIconButton(
                                     contentDescription = "搜索",
-                                    enabled = !uiState.isLoading,
                                     onClick = { performSearch() },
                                 ) {
                                     Icon(Icons.Filled.Search, contentDescription = null)
@@ -169,11 +214,30 @@ internal fun SearchFeatureScreen(
                                 SearchProviderChip(actions, uiState, provider)
                             }
                         }
-                        SearchHistoryStrip(
-                            history = searchHistory,
-                            onSearch = { performSearch(it) },
-                            onLongPress = { pendingHistoryDeletion = it },
-                        )
+                        AnimatedVisibility(
+                            visible = showSuggestions,
+                            enter = fadeIn(sectionFadeSpec) + expandVertically(sectionSpatialSpec),
+                            exit = fadeOut(sectionFadeSpec) + shrinkVertically(sectionSpatialSpec),
+                        ) {
+                            SearchHistoryStrip(
+                                title = "搜索建议",
+                                history = historySuggestions,
+                                onSearch = { performSearch(it) },
+                                onLongPress = { pendingHistoryDeletion = it },
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = !showSuggestions && searchHistory.isNotEmpty(),
+                            enter = fadeIn(sectionFadeSpec) + expandVertically(sectionSpatialSpec),
+                            exit = fadeOut(sectionFadeSpec) + shrinkVertically(sectionSpatialSpec),
+                        ) {
+                            SearchHistoryStrip(
+                                title = "搜索历史",
+                                history = searchHistory,
+                                onSearch = { performSearch(it) },
+                                onLongPress = { pendingHistoryDeletion = it },
+                            )
+                        }
                     }
                     TextButton(
                         modifier = Modifier.align(Alignment.BottomStart),
@@ -208,8 +272,8 @@ internal fun SearchFeatureScreen(
             topBar = {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 0.dp,
+                    color = FuoSurfaceColors.section(MaterialTheme.colorScheme),
+                    tonalElevation = FuoElevation.content,
                 ) {
                     Column(
                         modifier = Modifier
@@ -223,27 +287,31 @@ internal fun SearchFeatureScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = actions.onBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                            FuoIconButton(
+                                contentDescription = "返回",
+                                onClick = actions.onBack,
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                             }
                             FuoSearchField(
                                 modifier = Modifier.weight(1f),
                                 query = uiState.query,
                                 onQueryChange = { actions.dispatch(SearchAction.QueryChanged(it)) },
                                 onSearch = { performSearch() },
-                                enabled = !uiState.isLoading,
+                                onClear = { clearQuery() },
                                 placeholder = "歌曲、歌手或专辑",
                                 trailingContent = {
-                                    Row {
-                                        FuoIconButton(
-                                            contentDescription = "听歌识曲",
-                                            onClick = onOpenRecognition,
-                                        ) {
-                                            Icon(Icons.Filled.Mic, contentDescription = null)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (uiState.query.isEmpty()) {
+                                            FuoIconButton(
+                                                contentDescription = "听歌识曲",
+                                                onClick = onOpenRecognition,
+                                            ) {
+                                                Icon(Icons.Filled.Mic, contentDescription = null)
+                                            }
                                         }
                                         FuoIconButton(
                                             contentDescription = "搜索",
-                                            enabled = !uiState.isLoading,
                                             onClick = { performSearch() },
                                         ) {
                                             Icon(Icons.Filled.Search, contentDescription = null)
@@ -277,11 +345,30 @@ internal fun SearchFeatureScreen(
             ) {
                 LoadingIndicator(uiState.isLoading)
                 ProviderSearchTabs(actions, uiState)
-                SearchHistoryStrip(
-                    history = searchHistory,
-                    onSearch = { performSearch(it) },
-                    onLongPress = { pendingHistoryDeletion = it },
-                )
+                AnimatedVisibility(
+                    visible = showSuggestions,
+                    enter = fadeIn(sectionFadeSpec) + expandVertically(sectionSpatialSpec),
+                    exit = fadeOut(sectionFadeSpec) + shrinkVertically(sectionSpatialSpec),
+                ) {
+                    SearchHistoryStrip(
+                        title = "搜索建议",
+                        history = historySuggestions,
+                        onSearch = { performSearch(it) },
+                        onLongPress = { pendingHistoryDeletion = it },
+                    )
+                }
+                AnimatedVisibility(
+                    visible = !showSuggestions && searchHistory.isNotEmpty(),
+                    enter = fadeIn(sectionFadeSpec) + expandVertically(sectionSpatialSpec),
+                    exit = fadeOut(sectionFadeSpec) + shrinkVertically(sectionSpatialSpec),
+                ) {
+                    SearchHistoryStrip(
+                        title = "搜索历史",
+                        history = searchHistory,
+                        onSearch = { performSearch(it) },
+                        onLongPress = { pendingHistoryDeletion = it },
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
@@ -320,6 +407,7 @@ internal fun SearchFeatureScreen(
 
 @Composable
 private fun SearchHistoryStrip(
+    title: String = "搜索历史",
     history: List<String>,
     onSearch: (String) -> Unit,
     onLongPress: (String) -> Unit,
@@ -330,7 +418,7 @@ private fun SearchHistoryStrip(
         verticalArrangement = Arrangement.spacedBy(FuoSpacing.xs),
     ) {
         Text(
-            text = "搜索历史",
+            text = title,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -338,7 +426,7 @@ private fun SearchHistoryStrip(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(FuoSpacing.sm),
         ) {
             history.forEach { keyword ->
                 SearchHistoryChip(
@@ -358,23 +446,38 @@ private fun SearchHistoryChip(
     onClick: () -> Unit,
     onLongPress: () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = MaterialTheme.shapes.extraLarge
     Surface(
-        modifier = Modifier.combinedClickable(
-            role = Role.Button,
-            onClick = onClick,
-            onLongClick = onLongPress,
-        ),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fuoInteractive()
+            .clip(shape)
+            .fuoPressFeedback(interactionSource = interactionSource)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongPress,
+            ),
+        shape = shape,
+        color = FuoSurfaceColors.floating(MaterialTheme.colorScheme),
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        tonalElevation = FuoElevation.content,
     ) {
-        Text(
-            text = keyword,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Box(
+            modifier = Modifier
+                .heightIn(min = FuoMinimumTouchTarget)
+                .padding(horizontal = FuoSpacing.md),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = keyword,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
