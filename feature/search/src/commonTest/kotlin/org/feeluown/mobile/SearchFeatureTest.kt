@@ -2,14 +2,18 @@
 
 package org.feeluown.mobile
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SearchFeatureTest {
@@ -142,6 +146,237 @@ class SearchFeatureTest {
         assertEquals(1, opened)
     }
 
+    @Test
+    fun editingQueryWhileLoadingCancelsInFlightRequestAtomicallyAndPreservesResults() = runTest {
+        val started = CompletableDeferred<Unit>()
+        var cancelled = false
+        val owner = createOwner(
+            scope = this,
+            providerSearch = { keyword, _ ->
+                if (keyword == "first") {
+                    TestProviderResults(tracks = listOf(TestTrack("t1")), playlistCount = 2)
+                } else {
+                    started.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled = true
+                    }
+                }
+            },
+        )
+
+        owner.dispatch(SearchAction.QueryChanged("first"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        owner.dispatch(SearchAction.QueryChanged("second"))
+        owner.dispatch(SearchAction.Submit)
+        runCurrent()
+        started.await()
+        assertTrue(owner.uiState.value.isLoading)
+
+        owner.dispatch(SearchAction.QueryChanged("edited"))
+        assertEquals("edited", owner.uiState.value.query)
+        assertFalse(owner.uiState.value.isLoading)
+        assertNull(owner.uiState.value.message)
+        assertEquals(listOf("t1"), owner.uiState.value.searchResults.map { it.id })
+        assertEquals(2, owner.uiState.value.providerSearchResults.playlistCount)
+
+        runCurrent()
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun submittingNewSearchWhileLoadingIgnoresStaleCompletion() = runTest {
+        val firstGate = CompletableDeferred<TestProviderResults>()
+        val secondGate = CompletableDeferred<TestProviderResults>()
+        val owner = createOwner(
+            scope = this,
+            providerSearch = { keyword, _ ->
+                if (keyword == "old") firstGate.await() else secondGate.await()
+            },
+        )
+
+        owner.dispatch(SearchAction.QueryChanged("old"))
+        owner.dispatch(SearchAction.Submit)
+        runCurrent()
+
+        owner.dispatch(SearchAction.QueryChanged("new"))
+        owner.dispatch(SearchAction.Submit)
+        runCurrent()
+
+        firstGate.complete(TestProviderResults(tracks = listOf(TestTrack("stale"))))
+        secondGate.complete(TestProviderResults(tracks = listOf(TestTrack("fresh"))))
+        advanceUntilIdle()
+
+        assertEquals(listOf("fresh"), owner.uiState.value.searchResults.map { it.id })
+        assertFalse(owner.uiState.value.isLoading)
+    }
+
+    @Test
+    fun failedAndTimedOutSearchesPreservePreviousResultsAndAttachError() = runTest {
+        val owner = createOwner(
+            scope = this,
+            providerSearch = { keyword, _ ->
+                when (keyword) {
+                    "ok" -> TestProviderResults(tracks = listOf(TestTrack("kept")), playlistCount = 1)
+                    "timeout" -> {
+                        delay(30_000)
+                        TestProviderResults()
+                    }
+                    else -> throw IllegalStateException("network down")
+                }
+            },
+        )
+
+        owner.dispatch(SearchAction.QueryChanged("ok"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        owner.dispatch(SearchAction.QueryChanged("boom"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("kept"), owner.uiState.value.searchResults.map { it.id })
+        assertEquals(1, owner.uiState.value.providerSearchResults.playlistCount)
+        assertEquals("network down", owner.uiState.value.providerSearchResults.errorMessage)
+        assertEquals("network down", owner.uiState.value.message)
+        assertFalse(owner.uiState.value.isLoading)
+
+        owner.dispatch(SearchAction.QueryChanged("timeout"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("kept"), owner.uiState.value.searchResults.map { it.id })
+        assertEquals(1, owner.uiState.value.providerSearchResults.playlistCount)
+        assertFalse(owner.uiState.value.isLoading)
+        assertTrue(owner.uiState.value.providerSearchResults.errorMessage != null)
+    }
+
+    @Test
+    fun providerErrorWithZeroResultsPreservesPreviousResultsWhileZeroSuccessClears() = runTest {
+        val owner = createOwner(
+            scope = this,
+            providerSearch = { keyword, _ ->
+                when (keyword) {
+                    "ok" -> TestProviderResults(tracks = listOf(TestTrack("old")), playlistCount = 1)
+                    "err" -> TestProviderResults(errorMessage = "upstream error")
+                    else -> TestProviderResults()
+                }
+            },
+        )
+
+        owner.dispatch(SearchAction.QueryChanged("ok"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        owner.dispatch(SearchAction.QueryChanged("err"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("old"), owner.uiState.value.searchResults.map { it.id })
+        assertEquals("upstream error", owner.uiState.value.providerSearchResults.errorMessage)
+        assertEquals("upstream error", owner.uiState.value.message)
+
+        owner.dispatch(SearchAction.QueryChanged("none"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        assertEquals(emptyList(), owner.uiState.value.searchResults)
+        assertEquals(TestProviderResults(), owner.uiState.value.providerSearchResults)
+        assertEquals("没有搜索结果", owner.uiState.value.message)
+    }
+
+    @Test
+    fun blankSubmitPreservesExistingResults() = runTest {
+        val owner = createOwner(
+            scope = this,
+            providerSearch = { _, _ -> TestProviderResults(tracks = listOf(TestTrack("kept"))) },
+        )
+
+        owner.dispatch(SearchAction.QueryChanged("song"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        owner.dispatch(SearchAction.QueryChanged(""))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("kept"), owner.uiState.value.searchResults.map { it.id })
+        assertEquals("请输入关键词", owner.uiState.value.message)
+    }
+
+    @Test
+    fun clearResultsUpdatesStateAndFreshCollectorAfterPreviousCollectorCancelled() = runTest {
+        val owner = createOwner(
+            scope = this,
+            providerSearch = { _, _ -> TestProviderResults(tracks = listOf(TestTrack("t1"))) },
+        )
+
+        val firstObserved = mutableListOf<List<String>>()
+        val firstCollector = launch {
+            owner.uiState.collect { state -> firstObserved += state.searchResults.map { it.id } }
+        }
+        runCurrent()
+
+        owner.dispatch(SearchAction.QueryChanged("song"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+        assertEquals(listOf("t1"), owner.uiState.value.searchResults.map { it.id })
+
+        firstCollector.cancel()
+        runCurrent()
+
+        owner.clearResults()
+        assertEquals(emptyList(), owner.uiState.value.searchResults)
+        assertEquals(TestProviderResults(), owner.uiState.value.providerSearchResults)
+        assertFalse(owner.uiState.value.isLoading)
+        assertNull(owner.uiState.value.message)
+
+        val freshObserved = mutableListOf<List<String>>()
+        val freshCollector = launch {
+            owner.uiState.collect { state -> freshObserved += state.searchResults.map { it.id } }
+        }
+        runCurrent()
+        freshCollector.cancel()
+
+        assertEquals(listOf(emptyList<String>()), freshObserved)
+        assertTrue(firstObserved.contains(listOf("t1")))
+    }
+
+    @Test
+    fun localScopeSearchClearsProviderResultsOnlyOnSuccess() = runTest {
+        val owner = createOwner(
+            scope = this,
+            localSearch = { keyword ->
+                if (keyword == "fail") throw IllegalStateException("local failed")
+                listOf(TestTrack("local:1"))
+            },
+            providerSearch = { _, _ ->
+                TestProviderResults(tracks = listOf(TestTrack("p1")), playlistCount = 2)
+            },
+        )
+
+        owner.dispatch(SearchAction.QueryChanged("song"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+        assertEquals(2, owner.uiState.value.providerSearchResults.playlistCount)
+
+        owner.dispatch(SearchAction.QueryChanged("fail"))
+        owner.dispatch(SearchAction.ScopeChanged(SearchScope.Local))
+        advanceUntilIdle()
+        assertEquals(listOf("local:1", "p1"), owner.uiState.value.searchResults.map { it.id })
+        assertEquals(2, owner.uiState.value.providerSearchResults.playlistCount)
+        assertEquals("local failed", owner.uiState.value.providerSearchResults.errorMessage)
+
+        owner.dispatch(SearchAction.QueryChanged("ok"))
+        owner.dispatch(SearchAction.Submit)
+        advanceUntilIdle()
+        assertEquals(listOf("local:1"), owner.uiState.value.searchResults.map { it.id })
+        assertEquals(TestProviderResults(), owner.uiState.value.providerSearchResults)
+    }
+
     private fun createOwner(
         scope: CoroutineScope,
         localSearch: suspend (String) -> List<TestTrack> = { emptyList() },
@@ -172,6 +407,11 @@ private data class TestProviderResults(
 
 private object TestResultOperations : SearchResultOperations<TestTrack, TestProviderResults> {
     override fun empty(errorMessage: String?): TestProviderResults = TestProviderResults(errorMessage = errorMessage)
+
+    override fun withErrorMessage(
+        results: TestProviderResults,
+        errorMessage: String?,
+    ): TestProviderResults = results.copy(errorMessage = errorMessage)
 
     override fun tracks(results: TestProviderResults): List<TestTrack> = results.tracks
 

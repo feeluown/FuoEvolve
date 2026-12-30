@@ -1,8 +1,13 @@
 package org.feeluown.mobile
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,9 +36,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -49,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -200,26 +206,26 @@ private fun ExpressiveHomeTopBar(
 ) {
     val verticalPadding by animateDpAsState(
         targetValue = if (compact) 4.dp else 10.dp,
-        animationSpec = tween(FuoMotion.overlayEnterMillis),
+        animationSpec = FuoMotion.defaultSpatialSpec(),
         label = "home navigation vertical padding",
     )
     val itemHeight by animateDpAsState(
         targetValue = if (compact) 40.dp else 52.dp,
-        animationSpec = tween(FuoMotion.overlayEnterMillis),
+        animationSpec = FuoMotion.defaultSpatialSpec(),
         label = "home navigation item height",
     )
     val elevation by animateDpAsState(
-        targetValue = if (compact) 2.dp else 0.dp,
-        animationSpec = tween(FuoMotion.overlayFadeMillis),
+        targetValue = if (compact) FuoElevation.floating else FuoElevation.content,
+        animationSpec = FuoMotion.defaultEffectsSpec(),
         label = "home navigation elevation",
     )
     val containerColor by animateColorAsState(
         targetValue = if (compact) {
-            MaterialTheme.colorScheme.surfaceContainer
+            FuoSurfaceColors.interactive(MaterialTheme.colorScheme)
         } else {
-            MaterialTheme.colorScheme.surface
+            FuoSurfaceColors.page(MaterialTheme.colorScheme)
         },
-        animationSpec = tween(FuoMotion.overlayFadeMillis),
+        animationSpec = FuoMotion.defaultEffectsSpec(),
         label = "home navigation container color",
     )
 
@@ -328,13 +334,16 @@ private fun HomeNavigationItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Box(
-        modifier = modifier.selectable(
-            selected = selected,
-            interactionSource = interactionSource,
-            indication = null,
-            role = Role.Tab,
-            onClick = onClick,
-        ),
+        modifier = modifier
+            .clip(MaterialTheme.shapes.extraLarge)
+            .fuoPressFeedback(interactionSource = interactionSource)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -355,14 +364,37 @@ private fun HomeNavigationAction(
     contentDescription: String,
     icon: ImageVector,
 ) {
-    if (compact) {
-        IconButton(onClick = onClick) {
-            Icon(icon, contentDescription = contentDescription)
-        }
-    } else {
-        FilledTonalIconButton(onClick = onClick) {
-            Icon(icon, contentDescription = contentDescription)
-        }
+    val interactionSource = remember { MutableInteractionSource() }
+    val containerColor by animateColorAsState(
+        targetValue = if (compact) {
+            Color.Transparent
+        } else {
+            FuoSurfaceColors.selected(MaterialTheme.colorScheme)
+        },
+        animationSpec = FuoMotion.defaultEffectsSpec(),
+        label = "home navigation action container color",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (compact) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        },
+        animationSpec = FuoMotion.defaultEffectsSpec(),
+        label = "home navigation action content color",
+    )
+    IconButton(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+        ),
+        modifier = Modifier
+            .fuoInteractive()
+            .fuoPressFeedback(interactionSource = interactionSource),
+    ) {
+        Icon(icon, contentDescription = contentDescription)
     }
 }
 
@@ -513,26 +545,45 @@ fun HomeSectionRail(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val policy = homeRailLayoutPolicyFor(maxHeight)
+            val verticalPadding by animateDpAsState(
+                targetValue = if (policy.showLabels) FuoSpacing.sm else FuoSpacing.xs,
+                animationSpec = FuoMotion.defaultSpatialSpec(),
+                label = "home rail vertical padding",
+            )
+            val recognitionFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+            val recognitionSpatialSpec = FuoMotion.defaultSpatialSpec<androidx.compose.ui.unit.IntSize>()
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .padding(vertical = if (policy.showLabels) 8.dp else 4.dp),
+                    .padding(vertical = verticalPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                IconButton(onClick = onSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = "设置")
+                HomeRailActionButton(
+                    icon = Icons.Filled.Settings,
+                    contentDescription = "设置",
+                    onClick = onSettings,
+                )
+                HomeRailActionButton(
+                    icon = Icons.Filled.Refresh,
+                    contentDescription = "刷新",
+                    onClick = onRefresh,
+                )
+                AnimatedVisibility(
+                    visible = policy.showRecognition,
+                    enter = fadeIn(recognitionFadeSpec) + expandVertically(recognitionSpatialSpec),
+                    exit = fadeOut(recognitionFadeSpec) + shrinkVertically(recognitionSpatialSpec),
+                ) {
+                    HomeRailActionButton(
+                        icon = Icons.Filled.Mic,
+                        contentDescription = "听歌识曲",
+                        onClick = onRecognition,
+                    )
                 }
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新")
-                }
-                if (policy.showRecognition) {
-                    IconButton(onClick = onRecognition) {
-                        Icon(Icons.Filled.Mic, contentDescription = "听歌识曲")
-                    }
-                }
-                IconButton(onClick = onSearch) {
-                    Icon(Icons.Filled.Search, contentDescription = "搜索")
-                }
+                HomeRailActionButton(
+                    icon = Icons.Filled.Search,
+                    contentDescription = "搜索",
+                    onClick = onSearch,
+                )
                 Spacer(Modifier.weight(1f))
                 sections.forEachIndexed { index, (section, label) ->
                     HomeSectionRailItem(
@@ -550,6 +601,24 @@ fun HomeSectionRail(
 }
 
 @Composable
+private fun HomeRailActionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    IconButton(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        modifier = Modifier
+            .fuoInteractive()
+            .fuoPressFeedback(interactionSource = interactionSource),
+    ) {
+        Icon(icon, contentDescription = contentDescription)
+    }
+}
+
+@Composable
 private fun HomeSectionRailItem(
     section: HomeSection,
     label: String,
@@ -558,28 +627,48 @@ private fun HomeSectionRailItem(
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(if (showLabel) HomeRailExpandedItemHeight else HomeRailCompactItemHeight)
-            .fuoInteractive()
-            .selectable(
-                selected = selected,
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Tab,
-                onClick = onClick,
-            ),
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
+    val itemHeight by animateDpAsState(
+        targetValue = if (showLabel) HomeRailExpandedItemHeight else HomeRailCompactItemHeight,
+        animationSpec = FuoMotion.defaultSpatialSpec(),
+        label = "home rail item height",
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            FuoSurfaceColors.selected(MaterialTheme.colorScheme)
         } else {
-            MaterialTheme.colorScheme.surface
+            Color.Transparent
         },
-        contentColor = if (selected) {
+        animationSpec = FuoMotion.defaultEffectsSpec(),
+        label = "home rail item container color",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
             MaterialTheme.colorScheme.onSecondaryContainer
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
+        animationSpec = FuoMotion.defaultEffectsSpec(),
+        label = "home rail item content color",
+    )
+    val labelFadeSpec = FuoMotion.fastEffectsSpec<Float>()
+    val labelSpatialSpec = FuoMotion.defaultSpatialSpec<androidx.compose.ui.unit.IntSize>()
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(itemHeight)
+            .clip(MaterialTheme.shapes.extraLarge)
+            .fuoInteractive()
+            .fuoPressFeedback(interactionSource = interactionSource)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
+        color = containerColor,
+        contentColor = contentColor,
+        tonalElevation = FuoElevation.content,
         shape = MaterialTheme.shapes.extraLarge,
     ) {
         Column(
@@ -588,7 +677,11 @@ private fun HomeSectionRailItem(
             verticalArrangement = Arrangement.Center,
         ) {
             Icon(homeSectionIcon(section), contentDescription = if (showLabel) null else label)
-            if (showLabel) {
+            AnimatedVisibility(
+                visible = showLabel,
+                enter = fadeIn(labelFadeSpec) + expandVertically(labelSpatialSpec),
+                exit = fadeOut(labelFadeSpec) + shrinkVertically(labelSpatialSpec),
+            ) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,

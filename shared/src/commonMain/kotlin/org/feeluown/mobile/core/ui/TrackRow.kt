@@ -163,7 +163,7 @@ fun CoverBox(
     )
 }
 
-private fun materialExploreFeatureIcon(track: MusicTrack): ImageVector? {
+internal fun materialExploreFeatureIcon(track: MusicTrack): ImageVector? {
     if (track.sourceType != TrackSourceType.Provider) return null
     val featureId = track.id.substringBefore("^filters^").substringBefore('|')
     return providerFeatureIcon(featureId)

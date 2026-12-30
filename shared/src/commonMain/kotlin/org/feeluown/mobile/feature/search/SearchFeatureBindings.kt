@@ -64,6 +64,13 @@ fun SearchFeatureController.searchRecognizedSong(song: RecognizedSong) {
 private object AppSearchResultOperations : SearchResultOperations<MusicTrack, ProviderSearchResults> {
     override fun empty(errorMessage: String?): ProviderSearchResults = ProviderSearchResults(errorMessage = errorMessage)
 
+    override fun withErrorMessage(
+        results: ProviderSearchResults,
+        errorMessage: String?,
+    ): ProviderSearchResults = results.copy(
+        failure = errorMessage?.let { ProviderSearchResults(errorMessage = it).failure },
+    )
+
     override fun tracks(results: ProviderSearchResults): List<MusicTrack> =
         buildList {
             results.bestMatches.forEach { hit ->
