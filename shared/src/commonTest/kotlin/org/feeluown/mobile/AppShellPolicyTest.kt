@@ -8,6 +8,22 @@ import kotlin.test.assertTrue
 
 class AppShellPolicyTest {
     @Test
+    fun playerTravelFollowsMeasuredAnchorAcrossResizes() {
+        assertEquals(720f, playerTravelPx(840f, 120))
+        assertEquals(300f, playerTravelPx(420f, 120))
+        assertEquals(420f, playerTravelPx(420f, 0))
+        assertEquals(20f, playerTravelPx(80f, 120))
+        assertEquals(1f, playerTravelPx(0f, 0))
+    }
+
+    @Test
+    fun shortPlayerDragReboundsAndQuarterTravelCloses() {
+        assertFalse(shouldDismissPlayer(0.249f))
+        assertTrue(shouldDismissPlayer(0.25f))
+        assertTrue(shouldDismissPlayer(1f))
+    }
+
+    @Test
     fun homeNeedsCurrentTrackForMiniPlayer() {
         assertTrue(AppRoute.Home.showsMiniPlayer(hasCurrentTrack = true, hasQueueTrack = false))
         assertFalse(AppRoute.Home.showsMiniPlayer(hasCurrentTrack = false, hasQueueTrack = true))

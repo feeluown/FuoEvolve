@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
@@ -38,11 +37,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,7 +93,6 @@ internal fun RuntimeMiniPlayer(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(animationSpec = contentSizeSpec)
                 .clip(containerShape)
                 .fuoInteractive()
                 .fuoPressFeedback(
@@ -137,28 +133,42 @@ internal fun RuntimeMiniPlayer(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(FuoSpacing.xs),
                         ) {
-                            Text(
-                                text = state.currentTrack?.title ?: "未播放",
-                                style = if (isWideLayout) {
-                                    MaterialTheme.typography.titleSmall
-                                } else {
-                                    MaterialTheme.typography.titleMedium
+                            AnimatedContent(
+                                targetState = state.currentTrack,
+                                contentKey = { it?.id },
+                                transitionSpec = {
+                                    fadeIn(controlFadeSpec) togetherWith fadeOut(controlFadeSpec)
                                 },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (isLoadingAudio) {
-                                    "正在加载音频"
-                                } else {
-                                    state.currentTrack?.let(::runtimeArtistAlbumLabel) ?: "选择一首音乐开始播放"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = subtitleColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            RuntimeMiniPlayerLyricLine(state)
+                                label = "mini player metadata",
+                            ) { track ->
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(FuoSpacing.xs),
+                                ) {
+                                    Text(
+                                        text = track?.title ?: "未播放",
+                                        style = if (isWideLayout) {
+                                            MaterialTheme.typography.titleSmall
+                                        } else {
+                                            MaterialTheme.typography.titleMedium
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (isLoadingAudio) {
+                                            "正在加载音频"
+                                        } else {
+                                            track?.let(::runtimeArtistAlbumLabel) ?: "选择一首音乐开始播放"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = subtitleColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            key(state.currentTrack?.id) { RuntimeMiniPlayerLyricLine(state) }
                         }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(FuoSpacing.xs),
@@ -223,17 +233,22 @@ private fun RuntimeMiniPlayerProgress(
     val progressFadeSpec = FuoMotion.fastEffectsSpec<Float>()
     val duration = state.durationMs.takeIf { it > 0 }
     val showDeterminate = !isLoadingAudio && duration != null
-    if (!isLoadingAudio && duration == null) return
+    if (!isLoadingAudio && duration == null) {
+        Box(modifier.height(5.dp))
+        return
+    }
     val targetProgress = if (duration != null) {
         state.positionMs.coerceIn(0, duration).toFloat() / duration
     } else {
         0f
     }
-    val progress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = progressFadeSpec,
-        label = "mini player progress",
-    )
+    val progress by key(state.currentTrack?.id) {
+        animateFloatAsState(
+            targetValue = targetProgress,
+            animationSpec = progressFadeSpec,
+            label = "mini player progress",
+        )
+    }
     AnimatedContent(
         targetState = showDeterminate,
         transitionSpec = {
@@ -261,7 +276,7 @@ private fun RuntimeMiniPlayerProgress(
 private fun RuntimeMiniPlayerLyricLine(state: PlaybackSessionState) {
     val lines = remember(state.lyrics) { parseLyrics(state.lyrics) }
     val currentIndex = currentLyricIndex(lines, state.lyricsPositionMs)
-    val currentLine = lines.getOrNull(currentIndex)?.text?.takeIf { it.isNotBlank() } ?: return
+    val currentLine = lines.getOrNull(currentIndex)?.text.orEmpty()
     val lyricSpatialSpec = FuoMotion.defaultSpatialSpec<IntOffset>()
     val lyricEffectsSpec = FuoMotion.fastEffectsSpec<Float>()
 
@@ -302,19 +317,12 @@ private fun RuntimeMiniPlayerCover(
     isLoading: Boolean,
     modifier: Modifier,
 ) {
-    val targetCoverImage = rememberPlatformCoverImage(track.coverUrl, maxSizePx = 128)
-    val hasCoverUrl = !track.coverUrl.isNullOrBlank()
-    var displayedTrack by remember { mutableStateOf(track) }
-    LaunchedEffect(track.id, track.coverUrl, isLoading, targetCoverImage) {
-        if (!isLoading || (hasCoverUrl && targetCoverImage != null)) {
-            displayedTrack = track
-        }
-    }
-    val coverSpatialSpec = FuoMotion.slowSpatialSpec<IntOffset>()
+    val artwork = rememberPlayerArtwork(track.coverUrl, 128, isLoading)
+    val coverSpatialSpec = FuoMotion.defaultSpatialSpec<IntOffset>()
     val coverEffectsSpec = FuoMotion.defaultEffectsSpec<Float>()
     Box(modifier = modifier) {
         AnimatedContent(
-            targetState = displayedTrack,
+            targetState = artwork,
             transitionSpec = {
                 runtimeMiniPlayerCoverTransition(
                     direction = transitionDirection,
@@ -323,15 +331,10 @@ private fun RuntimeMiniPlayerCover(
                 )
             },
             modifier = Modifier.fillMaxSize(),
-            contentKey = { it.coverUrl },
+            contentKey = { it.url },
             label = "player cover transition",
-        ) { animatedTrack ->
-            PlatformCoverArt(
-                title = animatedTrack.title,
-                imageUrl = animatedTrack.coverUrl,
-                modifier = Modifier.fillMaxSize().clip(FuoVisualTokens.artwork),
-                placeholder = CoverPlaceholder.Song,
-            )
+        ) { frame ->
+            PlayerArtwork(frame, track.title, Modifier.fillMaxSize().clip(FuoVisualTokens.artwork))
         }
     }
 }

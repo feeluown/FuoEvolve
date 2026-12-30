@@ -12,6 +12,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,6 +59,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,6 +71,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
+internal data class PlayerArtworkFrame(val url: String?, val image: ImageBitmap?)
+
+@Composable
+internal fun rememberPlayerArtwork(url: String?, sizePx: Int, loading: Boolean): PlayerArtworkFrame {
+    val image = rememberPlatformCoverImage(url, maxSizePx = sizePx)
+    // Reuse the mini player's cached thumbnail until the full resolution image arrives.
+    val preview = if (sizePx > 128 && image == null) rememberPlatformCoverImage(url, 128) else null
+    val bitmap = image ?: preview
+    var frame by remember { mutableStateOf(PlayerArtworkFrame(url, bitmap)) }
+    LaunchedEffect(url, bitmap, loading) {
+        // A missing or failed image must not leave the previous song on screen indefinitely.
+        if (bitmap == null && frame.image != null && (loading || !url.isNullOrBlank())) delay(450)
+        frame = PlayerArtworkFrame(url, bitmap)
+    }
+    return frame
+}
+
+@Composable
+internal fun PlayerArtwork(frame: PlayerArtworkFrame, title: String, modifier: Modifier) {
+    if (frame.image != null) {
+        Image(frame.image, title, modifier, contentScale = ContentScale.Crop)
+    } else {
+        PlatformCoverArt(title, null, modifier, CoverPlaceholder.Song)
+    }
+}
+
 @Composable
 fun PlayerCover(
     track: MusicTrack,
@@ -74,27 +105,22 @@ fun PlayerCover(
     cornerRadius: androidx.compose.ui.unit.Dp = 12.dp,
     modifier: Modifier = Modifier,
 ) {
-    val targetCoverImage = rememberPlatformCoverImage(track.coverUrl, maxSizePx = 768)
-    val hasCoverUrl = !track.coverUrl.isNullOrBlank()
-    var displayedTrack by remember { mutableStateOf(track) }
-    LaunchedEffect(track.id, track.coverUrl, isLoading, targetCoverImage) {
-        if (!isLoading || (hasCoverUrl && targetCoverImage != null)) displayedTrack = track
+    if (materialExploreFeatureIcon(track) != null) {
+        CoverBox(track, cornerRadius, modifier)
+        return
     }
-    val coverSpatialSpec = FuoMotion.slowSpatialSpec<IntOffset>()
+    val artwork = rememberPlayerArtwork(track.coverUrl, 768, isLoading)
+    val coverSpatialSpec = FuoMotion.defaultSpatialSpec<IntOffset>()
     val coverEffectsSpec = FuoMotion.defaultEffectsSpec<Float>()
     Box(modifier = modifier) {
         AnimatedContent(
-            targetState = displayedTrack,
+            targetState = artwork,
             transitionSpec = { playerCoverTransition(transitionDirection, coverSpatialSpec, coverEffectsSpec) },
             modifier = Modifier.fillMaxSize(),
-            contentKey = { it.coverUrl },
+            contentKey = { it.url },
             label = "player cover transition",
-        ) { animatedTrack ->
-            CoverBox(
-                track = animatedTrack,
-                cornerRadius = cornerRadius,
-                modifier = Modifier.fillMaxSize(),
-            )
+        ) { frame ->
+            PlayerArtwork(frame, track.title, Modifier.fillMaxSize().clip(RoundedCornerShape(cornerRadius)))
         }
     }
 }
@@ -458,11 +484,13 @@ fun ProgressBlock(
     var seekPosition by remember(state.currentTrack?.id) {
         mutableStateOf(state.positionMs.coerceIn(0, duration).toFloat())
     }
-    val animatedSeekPosition by animateFloatAsState(
-        targetValue = seekPosition.coerceIn(0f, duration.toFloat()),
-        animationSpec = FuoMotion.fastEffectsSpec(),
-        label = "player progress",
-    )
+    val animatedSeekPosition by key(state.currentTrack?.id, duration) {
+        animateFloatAsState(
+            targetValue = seekPosition.coerceIn(0f, duration.toFloat()),
+            animationSpec = FuoMotion.fastEffectsSpec(),
+            label = "player progress",
+        )
+    }
     val displayedSeekPosition = if (isSeeking) seekPosition else animatedSeekPosition
 
     LaunchedEffect(state.positionMs, duration, isSeeking, canSeek) {
@@ -480,6 +508,7 @@ fun ProgressBlock(
         sliderState.value = displayedSeekPosition.coerceIn(0f, duration.toFloat())
         Slider(
             state = sliderState,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
             onValueChange = {
                 sliderState.value = it
                 isSeeking = true

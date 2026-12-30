@@ -61,11 +61,11 @@ internal fun AppShell(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val layoutInfo = remember(maxWidth, maxHeight) { appLayoutInfoFor(maxWidth, maxHeight) }
         val activeRoute = appUiState.backStack.lastOrNull()
-        val miniPlayerVisible = !playback.isFullPlayerOpen &&
-            activeRoute?.showsMiniPlayer(
-                hasCurrentTrack = playback.currentTrack != null,
-                hasQueueTrack = playback.queue.currentQueueTrack != null,
-            ) == true
+        // Keep the measured anchor and route padding stable behind the player overlay.
+        val miniPlayerVisible = activeRoute?.showsMiniPlayer(
+            hasCurrentTrack = playback.currentTrack != null,
+            hasQueueTrack = playback.queue.currentQueueTrack != null,
+        ) == true
         val miniPlayerBottomPadding = with(density) {
             miniPlayerContentPadding(miniPlayerVisible, miniPlayerHeightPx.toDp())
         }
@@ -77,7 +77,7 @@ internal fun AppShell(
         val selectedHomeSectionIndex = AppShellHomeSections
             .indexOfFirst { it.first == homeState.homeSection }
             .coerceAtLeast(0)
-        val snackbarBottomPadding = if (miniPlayerVisible) {
+        val snackbarBottomPadding = if (miniPlayerVisible && !playback.isFullPlayerOpen) {
             if (layoutInfo.useWideLayout) 80.dp else 96.dp
         } else {
             16.dp
@@ -165,7 +165,10 @@ internal fun AppShell(
                                             }
                                         }
                                     }
-                                    AppGlobalOverlays(uiGraph)
+                                    AppGlobalOverlays(
+                                        uiGraph,
+                                        if (miniPlayerVisible) miniPlayerHeightPx + bottomOverlayInsets.getBottom(density) else 0,
+                                    )
                                     val feedbackModifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .windowInsetsPadding(bottomOverlayInsets)
